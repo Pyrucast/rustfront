@@ -186,6 +186,10 @@ impl Expression {
             } else if "+-*/^()".contains(c) {
                 tokens.push(Token::Symbol(c));
                 i += 1;
+            } else if c == '⋅' {
+                // The dot operator, a product as in MTest.
+                tokens.push(Token::Symbol('*'));
+                i += 1;
             } else {
                 return Err(format!("unexpected `{c}` in `{text}`"));
             }
@@ -281,7 +285,12 @@ mod tests {
 
     #[test]
     fn values_follow_the_usual_precedences() {
-        let constants = [("s0".to_owned(), Expression::Number(2.0))];
+        let constants = [
+            ("s0".to_owned(), Expression::Number(2.0)),
+            ("ν".to_owned(), Expression::Number(0.3)),
+            ("Tʳᵉᶠ".to_owned(), Expression::Number(20.0)),
+            ("Cₑ".to_owned(), Expression::Number(2.0)),
+        ];
         for (text, t, expected) in [
             ("1.e-3*t", 2.0, 2e-3),
             ("1+2*3", 0.0, 7.0),
@@ -296,6 +305,8 @@ mod tests {
             ("exp(log(t))", 5.0, 5.0),
             ("sin(t)^2+cos(t)^2", 0.7, 1.0),
             ("sqrt(t)*2E2", 4.0, 400.0),
+            ("2 ⋅ (1 + s0) ⋅ t", 0.5, 3.0),
+            ("ν ⋅ Tʳᵉᶠ / Cₑ", 0.0, 3.0),
         ] {
             let e = Expression::parse(text)
                 .unwrap()

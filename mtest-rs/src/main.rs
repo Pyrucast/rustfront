@@ -17,7 +17,7 @@ mod simulation;
 use std::path::Path;
 use std::process::ExitCode;
 
-use rustfront::{Behaviour, MaterialProperty, OutOfBoundsPolicy, Settings, VariableType};
+use rustfront::{Behaviour, MaterialProperty, OutOfBoundsPolicy, Settings};
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -58,55 +58,12 @@ fn main() -> ExitCode {
                     .map_err(|e| e.to_string())?;
             laws.push((name.clone(), property));
         }
-        let rows = simulation::run(&test, &behaviour, &laws)?;
-
-        // The columns, described as MTest does.
-        let d = behaviour.description();
-        let (suffixes, unsymmetric) = simulation::suffixes(test.hypothesis);
+        let (columns, rows) = simulation::run(&test, &behaviour, &laws)?;
+        // The header: the description of each column, as MTest writes it.
         let mut text = String::from("# first column: time\n");
-        let mut column = 2;
-        // The strain and the stress, or the deformation gradient and the
-        // Cauchy stress; nothing for a point-wise model.
-        let tensors = match d.gradients.list.first().map(|g| g.variable_type) {
-            None => vec![],
-            Some(VariableType::Tensor) => vec![
-                ("F", "deformation gradient", unsymmetric),
-                ("S", "Cauchy stress", suffixes),
-            ],
-            Some(_) => vec![("E", "strain", suffixes), ("S", "stress", suffixes)],
-        };
-        for (prefix, quantity, suffixes) in tensors {
-            for (i, suffix) in suffixes.iter().enumerate() {
-                text += &format!(
-                    "# {column} column: {}th component of the {quantity} ({prefix}{suffix})\n",
-                    i + 1
-                );
-                column += 1;
-            }
+        for (i, column) in columns.iter().enumerate() {
+            text += &format!("# {} column: {column}\n", i + 2);
         }
-        let ordinals = [
-            "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
-        ];
-        for v in &d.internal_state_variables.list {
-            if v.size == 1 {
-                text += &format!("# {column} column: {}\n", v.name);
-                column += 1;
-                continue;
-            }
-            for j in 0..v.size {
-                let component = match v.variable_type {
-                    VariableType::Stensor => format!("{}{}", v.name, suffixes[j]),
-                    _ => format!("{}{}", v.name, j + 1),
-                };
-                text += &format!(
-                    "# {column} column: {} component of internal variable '{}' ({component})\n",
-                    ordinals[j], v.name
-                );
-                column += 1;
-            }
-        }
-        text += &format!("# {column} column: stored energy\n");
-        text += &format!("# {} column: dissipated energy\n", column + 1);
         let digits = test.output_precision - 1;
         for row in rows {
             let values: Vec<String> = row.iter().map(|v| format!("{v:.digits$e}")).collect();

@@ -3,51 +3,33 @@
 //! stresses of the free components reach the imposed ones (zero by default).
 
 use rustfront::{
-    Behaviour, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis, InitialState,
-    MaterialProperty, Rotated, StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
+    Behaviour, BehaviourType, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis,
+    InitialState, MaterialProperty, Rotated, StressMeasure, Symmetry, TangentOperator, TimeStep,
+    VariableType,
 };
 
 use crate::finite_strain;
 use crate::input::{Evolution, Imposed, Test};
 
-/// The suffixes of the components of a symmetric tensor (`EXX`, `SRZ`,
-/// `ElasticStrainYY`, …) and of an unsymmetric one (`FXX`, `FZR`, …), in
-/// TFEL's order.
-pub fn suffixes(hypothesis: Hypothesis) -> (&'static [&'static str], &'static [&'static str]) {
-    match hypothesis {
-        Hypothesis::AxisymmetricalGeneralisedPlaneStrain
-        | Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
-            (&["RR", "ZZ", "TT"], &["RR", "ZZ", "TT"])
-        }
-        Hypothesis::Axisymmetrical => (&["RR", "ZZ", "TT", "RZ"], &["RR", "ZZ", "TT", "RZ", "ZR"]),
-        Hypothesis::PlaneStress | Hypothesis::PlaneStrain | Hypothesis::GeneralisedPlaneStrain => {
-            (&["XX", "YY", "ZZ", "XY"], &["XX", "YY", "ZZ", "XY", "YX"])
-        }
-        Hypothesis::Tridimensional => (
-            &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
-            &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
-        ),
-    }
-}
-
 /// Runs the test, the material properties `laws` loaded from the libraries
-/// the file names. Each row of the result is a line of the output file: the
-/// time, the strain, the stress, the internal state variables, the stored and
-/// dissipated energies, at the initial time then at the end of each step.
+/// the file names. The result is the description of each column of the
+/// output file, the time aside, as MTest writes it, and its rows: the time,
+/// the gradients (the strain, the deformation gradient, …), the
+/// thermodynamic forces (the stress, …), the internal state variables, the
+/// stored and dissipated energies, at the initial time then at the end of
+/// each step.
 pub fn run(
     test: &Test,
     behaviour: &Behaviour,
     laws: &[(String, MaterialProperty)],
-) -> Result<Vec<Vec<f64>>, String> {
+) -> Result<(Vec<String>, Vec<Vec<f64>>), String> {
     let d = behaviour.description();
-    // A small strain behaviour, a finite strain one (loaded with the Cauchy
-    // stress and its derivative with respect to the deformation gradient), or
-    // a point-wise model: no gradient at all.
-    let small_strain = d.gradients.list.len() == 1
-        && d.gradients.list[0].variable_type == VariableType::Stensor
-        && d.tangent_operator_blocks == [("Stress".to_owned(), "Strain".to_owned())];
-    let finite_strain =
-        d.gradients.list.len() == 1 && d.gradients.list[0].variable_type == VariableType::Tensor;
+    // A finite strain behaviour is loaded with the Cauchy stress and its
+    // derivative with respect to the deformation gradient, or converted to
+    // them. MTest computes the thermal strain of a small strain behaviour
+    // only, and adds the constraints of the hypothesis to both.
+    let small_strain = d.behaviour_type == BehaviourType::SmallStrain;
+    let finite_strain = d.behaviour_type == BehaviourType::FiniteStrain;
     // Another stress measure or tangent operator than the Cauchy stress and
     // its derivative is converted to them, as MTest does, but in plane stress.
     if finite_strain
@@ -65,22 +47,104 @@ pub fn run(
             d.name, test.hypothesis
         ));
     }
-    let model = d.gradients.list.is_empty() && d.thermodynamic_forces.list.is_empty();
-    if !small_strain && !finite_strain && !model {
+    // The components of the gradients and of the thermodynamic forces, as
+    // MTest names them: `EXX` and `SXX` for a small strain behaviour, `FXX`
+    // and `SXX` for a finite strain one, and for a general behaviour the
+    // name of each variable followed by the suffixes of its components, in
+    // TFEL's order: `StrainXX`, `TemperatureGradientX`, `PorosityChange`.
+    // With the quantities they make, for the header of the results.
+    let (vector, symmetric, unsymmetric): (&[&str], &[&str], &[&str]) = match test.hypothesis {
+        Hypothesis::AxisymmetricalGeneralisedPlaneStrain
+        | Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
+            (&["R"], &["RR", "ZZ", "TT"], &["RR", "ZZ", "TT"])
+        }
+        Hypothesis::Axisymmetrical => (
+            &["R", "Z"],
+            &["RR", "ZZ", "TT", "RZ"],
+            &["RR", "ZZ", "TT", "RZ", "ZR"],
+        ),
+        Hypothesis::PlaneStress | Hypothesis::PlaneStrain | Hypothesis::GeneralisedPlaneStrain => (
+            &["X", "Y"],
+            &["XX", "YY", "ZZ", "XY"],
+            &["XX", "YY", "ZZ", "XY", "YX"],
+        ),
+        Hypothesis::Tridimensional => (
+            &["X", "Y", "Z"],
+            &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
+            &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
+        ),
+    };
+    let components = |name: &str, variable_type: VariableType| -> Vec<String> {
+        let suffixes: &[&str] = match variable_type {
+            VariableType::Scalar => &[""],
+            VariableType::Vector => vector,
+            VariableType::Stensor => symmetric,
+            VariableType::Tensor => unsymmetric,
+        };
+        suffixes.iter().map(|s| format!("{name}{s}")).collect()
+    };
+    let (gradients, forces, quantities) = match d.behaviour_type {
+        BehaviourType::SmallStrain => (
+            components("E", VariableType::Stensor),
+            components("S", VariableType::Stensor),
+            ["strain", "stress"],
+        ),
+        BehaviourType::FiniteStrain => (
+            components("F", VariableType::Tensor),
+            components("S", VariableType::Stensor),
+            ["deformation gradient", "Cauchy stress"],
+        ),
+        BehaviourType::CohesiveZoneModel => {
+            return Err(format!(
+                "`{}` is a cohesive zone model, which is not supported",
+                d.name
+            ))
+        }
+        BehaviourType::General => {
+            let [gradients, forces] = [&d.gradients, &d.thermodynamic_forces].map(|variables| {
+                variables
+                    .list
+                    .iter()
+                    .flat_map(|v| components(&v.name, v.variable_type))
+                    .collect()
+            });
+            (gradients, forces, ["gradients", "thermodynamic forces"])
+        }
+    };
+    // MTest pairs each gradient with a thermodynamic force: the unknowns and
+    // the rows of the residual. A finite strain behaviour pairs the shear
+    // components of the Cauchy stress with two of the deformation gradient.
+    let (n, m) = (gradients.len(), forces.len());
+    if !finite_strain && n != m {
         return Err(format!(
-            "`{}` is neither a small strain behaviour, a finite strain one nor a point-wise model",
+            "`{}` has {n} components of gradients and {m} of thermodynamic forces, \
+             which MTest pairs: as many are needed",
             d.name
         ));
     }
-    // The size of the gradients (strain or deformation gradient) and of the
-    // stress (the Cauchy stress for finite strain).
-    let (symmetric, unsymmetric) = suffixes(test.hypothesis);
-    let n = d.gradients.size;
-    let m = if finite_strain {
-        symmetric.len()
-    } else {
-        d.thermodynamic_forces.size
-    };
+    // The description of the columns of the results, the time aside.
+    let ordinals = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+    ];
+    let mut columns = Vec::new();
+    for (names, quantity) in [(&gradients, quantities[0]), (&forces, quantities[1])] {
+        for (i, name) in names.iter().enumerate() {
+            columns.push(format!("{}th component of the {quantity} ({name})", i + 1));
+        }
+    }
+    for v in &d.internal_state_variables.list {
+        if v.variable_type == VariableType::Scalar {
+            columns.push(v.name.clone());
+            continue;
+        }
+        for (j, name) in components(&v.name, v.variable_type).iter().enumerate() {
+            columns.push(format!(
+                "{} component of internal variable '{}' ({name})",
+                ordinals[j], v.name
+            ));
+        }
+    }
+    columns.extend(["stored energy".to_owned(), "dissipated energy".to_owned()]);
 
     // The external state variables, in the order of the behaviour.
     if let Some((name, _)) = test.external_state_variables.iter().find(|(name, _)| {
@@ -206,37 +270,31 @@ pub fn run(
     // after the strain components among the unknowns.
     let zero = Evolution::Number(0.0);
     let mut constraints: Vec<(Imposed, usize, &Evolution)> = Vec::new();
-    // The components: `EXX`… or `FXX`…, and `SXX`…
-    let gradient = if finite_strain {
-        ('F', unsymmetric)
-    } else {
-        ('E', symmetric)
-    };
-    let stress = ('S', symmetric);
     for (kind, component, evolution) in &test.imposed {
-        let (prefix, suffixes) = match kind {
-            Imposed::Strain => gradient,
-            Imposed::Stress => stress,
+        let (names, what) = match kind {
+            Imposed::Strain => (&gradients, "gradients"),
+            Imposed::Stress => (&forces, "thermodynamic forces"),
         };
-        let i = suffixes
-            .iter()
-            .position(|s| component.strip_prefix(prefix) == Some(s))
-            .ok_or_else(|| {
-                format!(
-                    "`{component}` is not a component in the {} hypothesis",
-                    test.hypothesis
-                )
-            })?;
+        let i = names.iter().position(|c| c == component).ok_or_else(|| {
+            format!(
+                "`{component}` is not a component of the {what} of `{}` in the {} \
+                 hypothesis: {}",
+                d.name,
+                test.hypothesis,
+                names.join(", ")
+            )
+        })?;
         if constraints.iter().any(|(_, c, _)| *c == i) {
             return Err(format!("`{component}`: this component is already imposed"));
         }
         constraints.push((*kind, i, evolution));
     }
-    // Plane strain: EZZ is zero, FZZ one. Plane stress, and axisymmetrical
-    // generalised plane stress: the behaviour handles the out-of-plane
-    // strain, MTest imposes the gradient at rest and a zero stress on that
-    // component.
+    // For a small or finite strain behaviour, as MTest. Plane strain: EZZ is
+    // zero, FZZ one. Plane stress, and axisymmetrical generalised plane
+    // stress: the behaviour handles the out-of-plane strain, MTest imposes
+    // the gradient at rest and a zero stress on that component.
     let added: &[(Imposed, usize)] = match test.hypothesis {
+        _ if !small_strain && !finite_strain => &[],
         Hypothesis::PlaneStrain => &[(Imposed::Strain, 2)],
         Hypothesis::PlaneStress => &[(Imposed::Strain, 2), (Imposed::Stress, 2)],
         Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
@@ -247,8 +305,8 @@ pub fn run(
     for &(_, i) in added {
         if constraints.iter().any(|(_, c, _)| *c == i) {
             return Err(format!(
-                "`{}{}` cannot be imposed in the {} hypothesis",
-                gradient.0, gradient.1[i], test.hypothesis
+                "`{}` cannot be imposed in the {} hypothesis",
+                gradients[i], test.hypothesis
             ));
         }
     }
@@ -342,6 +400,41 @@ pub fn run(
             stress_rows.push((s, s));
         }
     }
+    // Where the blocks of the tangent operator go in MTest's m × n matrix,
+    // but for a finite strain behaviour, whose block is converted as a whole
+    // and may name a variable it does not have (the Green-Lagrange strain):
+    // those of the
+    // derivative of a thermodynamic force with respect to a gradient, at
+    // their place among them, as (start in the tangent operator, first row,
+    // rows, first column, columns). MTest leaves the others out, those of an
+    // internal or external state variable. A small strain behaviour has one
+    // block, the whole matrix.
+    let mut blocks = Vec::new();
+    let mut start = 0;
+    for (of, with_respect_to) in d.tangent_operator_blocks.iter().filter(|_| !finite_strain) {
+        let find = |variables: &rustfront::Variables, name: &str| {
+            variables.list.iter().find(|v| v.name == name).cloned()
+        };
+        let size = |name: &str| {
+            [
+                &d.gradients,
+                &d.thermodynamic_forces,
+                &d.internal_state_variables,
+                &d.external_state_variables,
+            ]
+            .into_iter()
+            .find_map(|variables| find(variables, name))
+            .expect("rustfront describes the variables of the blocks")
+            .size
+        };
+        if let (Some(f), Some(g)) = (
+            find(&d.thermodynamic_forces, of),
+            find(&d.gradients, with_respect_to),
+        ) {
+            blocks.push((start, f.offset, f.size, g.offset, g.size));
+        }
+        start += size(of) * size(with_respect_to);
+    }
     let (mut stored_energy, mut dissipated_energy) = (0.0, 0.0);
     let mut k = vec![0.0; m * n];
     // MTest scales the multipliers by the largest term of the first tangent
@@ -370,7 +463,7 @@ pub fn run(
             rows.push(row);
         }
         if next == test.times.len() {
-            return Ok(rows);
+            return Ok((columns, rows));
         }
         let end = test.times[next];
         let target = (t + dt).min(end);
@@ -467,7 +560,8 @@ pub fn run(
                     .map_err(|e| e.to_string())?;
             }
             // For finite strain, the Cauchy stress and its derivative with
-            // respect to the deformation gradient, MTest's unknowns.
+            // respect to the deformation gradient, MTest's unknowns; else the
+            // blocks of the tangent operator at their place.
             (stress1, k) = if finite_strain {
                 finite_strain::to_cauchy(
                     test.stress_measure,
@@ -478,7 +572,15 @@ pub fn run(
                     &u1[..n],
                 )
             } else {
-                (forces, tangent)
+                let mut k = vec![0.0; m * n];
+                for &(start, row, rows, column, columns) in &blocks {
+                    for i in 0..rows {
+                        let block = &tangent[start + columns * i..start + columns * (i + 1)];
+                        k[n * (row + i) + column..n * (row + i) + column + columns]
+                            .copy_from_slice(block);
+                    }
+                }
+                (forces, k)
             };
             // Nothing to solve, as for a point-wise model: MTest integrates
             // once, without Newton iterations.

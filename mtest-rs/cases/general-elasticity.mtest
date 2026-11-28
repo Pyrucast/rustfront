@@ -1,0 +1,16 @@
+// A general behaviour of two gradients, the strain and the temperature
+// gradient: its components are named after its variables, `StrainXX` or
+// `TemperatureGradientX`, and, unlike a small strain behaviour, MTest adds
+// no constraint in plane strain: StrainZZ is free, its stress zero.
+@OutputFilePrecision 14;
+@ModellingHypothesis 'PlaneStrain';
+@Behaviour<generic> 'src/libBehaviour.so' 'GeneralElasticity';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'ThermalConductivity' 240;
+@ExternalStateVariable 'Temperature' 293.15;
+@ImposedGradient 'StrainXX' {0:0, 1:1e-3};
+@ImposedThermodynamicForce 'StressYY' {0:0, 1:50e6};
+@ImposedGradient 'TemperatureGradientX' {0:0, 1:100};
+@ImposedThermodynamicForce 'HeatFluxY' {0:0, 1:-1200};
+@Times {0, 1 in 4};
