@@ -13,8 +13,9 @@ finite strain one for every stress measure and tangent operator, is run by
 MTest and by mtest-rs once its placeholders (@library@, ...) are replaced
 and its results asked with 14 digits, then the two result files are compared
 by compare.py, the differences below 1e-20 taken as round-off of zeros: to
-1e-12 relative, and to 1e-9 for the behaviours whose numerical Jacobian
-amplifies the round-off.
+1e-12 relative, to 1e-9 for the behaviours whose numerical Jacobian
+amplifies the round-off, and to 1e-12 but for columns zero to 1e-12 in both
+for the tests whose units leave a larger round-off on zeros.
 
 Nothing of TFEL is copied into the repository: everything is written in the
 work directory, target/tfel-suite by default. report.txt there gives the
@@ -136,10 +137,17 @@ def run(case, test, finite_strain, reference, will_fail):
         return "MTest fails", "timeout" if mtest is None else f"exit {mtest}"
     if rs != 0:
         return "mtest-rs fails", message
-    # A behaviour with a numerical Jacobian amplifies the round-off.
-    for rtol, kind in [("1e-12", "agree"), ("1e-9", "agree to 1e-9")]:
+    # A behaviour with a numerical Jacobian amplifies the round-off. A test
+    # in other units than SI (stresses in MPa) leaves zeros, such as free
+    # stresses, at a round-off above 1e-20: agreeing columns but those, zero
+    # to 1e-12 in both, are told apart.
+    for rtol, zero, kind in [
+        ("1e-12", "0", "agree"),
+        ("1e-9", "0", "agree to 1e-9"),
+        ("1e-12", "1e-12", "agree, zeros to 1e-12"),
+    ]:
         compare = [sys.executable, "-I", str(root / "scripts" / "compare.py"), "--rtol", rtol, "--atol", "1e-20"]
-        if execute([*compare, f"{case}.res", f"{case}-rs.res"])[0] == 0:
+        if execute([*compare, "--zero", zero, f"{case}.res", f"{case}-rs.res"])[0] == 0:
             return kind, ""
     # Two mistakes of the MTest of TFEL 5.1 in finite strain: it converts the
     # Piola-Kirchhoff stress of an orthotropic behaviour with the deformation
@@ -174,11 +182,11 @@ for (case, test, *_), (kind, _) in zip(runs, outcomes):
     tests_by_kind[kind].add(test)
 lines = [f"{len(runs)} cases, {len({r[1] for r in runs})} tests, {len(sources)} behaviours", ""]
 for kind, n in kinds.most_common():
-    lines.append(f"{kind:<20} {n:>5} cases  {len(tests_by_kind[kind]):>4} tests")
+    lines.append(f"{kind:<22} {n:>5} cases  {len(tests_by_kind[kind]):>4} tests")
 lines += ["", "Why mtest-rs fails:"]
 lines += [f"{n:>5}  {r}" for r, n in reasons.most_common()]
 lines += ["", "Every case:"]
-lines += [f"{case:<60} {kind:<20} {detail}" for (case, *_), (kind, detail) in zip(runs, outcomes)]
+lines += [f"{case:<60} {kind:<22} {detail}" for (case, *_), (kind, detail) in zip(runs, outcomes)]
 (work / "report.txt").write_text("\n".join(lines) + "\n")
 print("\n".join(lines[: lines.index("Every case:")]))
 print(f"Every case in {work / 'report.txt'}")

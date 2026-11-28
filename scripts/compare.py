@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare two result files of MTest or mtest-rs, column by column.
 
-usage: compare.py reference.res candidate.res [--rtol 1e-12] [--atol 0]
+usage: compare.py reference.res candidate.res [--rtol 1e-12] [--atol 0] [--zero 0]
 
 The tolerance of a column is rtol times the largest absolute value of its
 group: all the components of the strain (or of the deformation gradient)
@@ -11,6 +11,10 @@ every other column on its own. A free stress component,
 zero up to round-off, is thus compared with the scale of the stresses, not
 with its own noise. The tolerance is at least atol, for a group whose values
 are all zero up to round-off.
+
+A column whose values are all below `zero` in both files agrees: zero in
+both, up to the round-off of the larger terms it is computed from, which
+the results do not show, as a free stress whose group holds nothing else.
 
 mtest-rs follows MTest's algorithm, so both agree to round-off: the default
 tolerance, 1e-12, is meant for results written with 14 digits
@@ -28,6 +32,7 @@ parser.add_argument("reference")
 parser.add_argument("candidate")
 parser.add_argument("--rtol", type=float, default=1e-12)
 parser.add_argument("--atol", type=float, default=0.0)
+parser.add_argument("--zero", type=float, default=0.0)
 args = parser.parse_args()
 
 # Each file: the column names of its header, then its rows of numbers.
@@ -73,7 +78,8 @@ print(f"{'column':<62} {'max difference':>15} {'tolerance':>12}")
 for j, name in enumerate(names):
     difference = max(abs(r[j] - c[j]) for r, c in zip(reference, candidate))
     tolerance = max(args.rtol * scales[group(name)], args.atol)
-    ok = difference <= tolerance
+    zero = all(max(abs(r[j]), abs(c[j])) <= args.zero for r, c in zip(reference, candidate))
+    ok = difference <= tolerance or zero
     failures += not ok
     print(f"{name:<62} {difference:15.3e} {tolerance:12.3e}  {'OK' if ok else 'FAILED'}")
 print(f"{failures} column(s) out of tolerance" if failures else "all columns agree")
