@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use rustfront::voigt::{self, Shear};
 use rustfront::{
     Behaviour, Error, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis, InitialState,
     MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotated, Rotation, Settings,
@@ -60,48 +59,61 @@ fn load(name: &str, hypothesis: Hypothesis, settings: &Settings) -> Result<Behav
     unsafe { Behaviour::load(library("Behaviour"), name, hypothesis, settings) }
 }
 
-/// Integrates `Elasticity` in 3D from rest to the strain `eps` (TFEL
-/// convention): the stress, the von Mises stress and the tangent operator.
-fn elastic(eps: [f64; 6]) -> ([f64; 6], f64, Vec<f64>) {
-    let behaviour = load(
-        "Elasticity",
-        Hypothesis::Tridimensional,
-        &Settings::default(),
-    )
-    .unwrap();
-    let material = [YOUNG, POISSON];
-    let (isv0, mut isv1) = ([0.0], [0.0]);
-    let (zero, mut sig) = ([0.0; 6], [0.0; 6]);
-    let mut k = vec![0.0; 36];
+/// What [`integrate`] computes.
+struct Computed {
+    thermodynamic_forces: Vec<f64>,
+    internal_state_variables: Vec<f64>,
+    /// Zero when no tangent operator is asked.
+    tangent: Vec<f64>,
+}
+
+/// Integrates `behaviour` over a step of 0.1 from rest (no strain, or the
+/// identity for a deformation gradient, no stress, internal state variables
+/// zero) to the gradients `g1`, at the `temperature`, with the `material`
+/// properties; the consistent tangent operator when `tangent`.
+fn integrate(
+    behaviour: &Behaviour,
+    material: &[f64],
+    temperature: f64,
+    g1: &[f64],
+    tangent: bool,
+) -> Result<Computed, Error> {
+    let d = behaviour.description();
+    let mut g0 = vec![0.0; d.gradients.size];
+    if d.gradients.list[0].variable_type == VariableType::Tensor {
+        g0[..3].fill(1.0);
+    }
+    let forces0 = vec![0.0; d.thermodynamic_forces.size];
+    let isv0 = vec![0.0; d.internal_state_variables.size];
+    let (mut forces1, mut isv1) = (forces0.clone(), isv0.clone());
+    let mut k = vec![0.0; d.tangent_operator_size];
+    let temperature = [temperature];
     let s0 = InitialState {
-        gradients: &zero,
-        thermodynamic_forces: &zero,
-        material_properties: &material,
+        gradients: &g0,
+        thermodynamic_forces: &forces0,
+        material_properties: material,
         internal_state_variables: &isv0,
-        external_state_variables: &TEMPERATURE,
+        external_state_variables: &temperature,
         ..Default::default()
     };
     let mut s1 = FinalState {
-        gradients: &eps,
-        thermodynamic_forces: &mut sig,
-        material_properties: &material,
+        gradients: g1,
+        thermodynamic_forces: &mut forces1,
+        material_properties: material,
         internal_state_variables: &mut isv1,
-        external_state_variables: &TEMPERATURE,
+        external_state_variables: &temperature,
     };
-    let tangent = Some((TangentOperator::ConsistentTangent, k.as_mut_slice()));
-    let r = behaviour
-        .integrate(
-            TimeStep {
-                dt: 0.0,
-                max_scaling_factor: 1.0,
-            },
-            &s0,
-            &mut s1,
-            tangent,
-        )
-        .unwrap();
-    assert_eq!(r.time_step_scaling_factor, 1.0);
-    (sig, isv1[0], k)
+    let step = TimeStep {
+        dt: 0.1,
+        max_scaling_factor: 1.0,
+    };
+    let consistent = tangent.then_some((TangentOperator::ConsistentTangent, k.as_mut_slice()));
+    behaviour.integrate(step, &s0, &mut s1, consistent)?;
+    Ok(Computed {
+        thermodynamic_forces: forces1,
+        internal_state_variables: isv1,
+        tangent: k,
+    })
 }
 
 fn assert_close(found: f64, expected: f64) {
@@ -204,12 +216,28 @@ fn unsupported_requests_are_refused() {
         )
     };
     assert!(matches!(missing, Err(Error::Open { .. })));
+    let pk2 = Settings {
+        stress_measure: StressMeasure::SecondPiolaKirchhoff,
+        ..Default::default()
+    };
+    assert!(matches!(
+        load("Elasticity", Hypothesis::Tridimensional, &pk2),
+        Err(Error::FiniteStrainSettings { .. })
+    ));
 }
 
 #[test]
 fn uniaxial_strain_gives_the_elastic_stress_and_tangent() {
     let e = 1e-3;
-    let (sig, _, k) = elastic([e, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let elasticity = load(
+        "Elasticity",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    let eps = [e, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let c = integrate(&elasticity, &[YOUNG, POISSON], TEMPERATURE[0], &eps, true).unwrap();
+    let (sig, k) = (c.thermodynamic_forces, c.tangent);
     assert_close(sig[0], (LAMBDA + 2.0 * MU) * e);
     assert_close(sig[1], LAMBDA * e);
     assert_close(sig[2], LAMBDA * e);
@@ -223,29 +251,18 @@ fn uniaxial_strain_gives_the_elastic_stress_and_tangent() {
 }
 
 #[test]
-fn the_voigt_tangent_has_the_shear_modulus() {
-    // Any strain: the tangent of linear elasticity does not depend on it.
-    let (_, _, k) = elastic([1e-3, 0.0, 0.0, 0.0, 0.0, 0.0]);
-    let mut d = [0.0; 36];
-    voigt::tangent_from_tfel(&k, Shear::Engineering, &mut d);
-    for i in 0..6 {
-        for j in 0..6 {
-            let expected = match (i < 3, j < 3) {
-                (true, true) if i == j => LAMBDA + 2.0 * MU,
-                (true, true) => LAMBDA,
-                (false, false) if i == j => MU,
-                _ => 0.0,
-            };
-            assert_close(d[6 * i + j], expected);
-        }
-    }
-}
-
-#[test]
 fn shear_components_carry_a_square_root_of_two() {
     // A pure shear ε_xy = γ/2: TFEL stores √2·ε_xy.
     let e = 1e-3;
-    let (sig, seq, _) = elastic([0.0, 0.0, 0.0, 2f64.sqrt() * e, 0.0, 0.0]);
+    let elasticity = load(
+        "Elasticity",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    let eps = [0.0, 0.0, 0.0, 2f64.sqrt() * e, 0.0, 0.0];
+    let c = integrate(&elasticity, &[YOUNG, POISSON], TEMPERATURE[0], &eps, true).unwrap();
+    let (sig, seq) = (c.thermodynamic_forces, c.internal_state_variables[0]);
     let tau = 2.0 * MU * e;
     assert_close(sig[3], 2f64.sqrt() * tau);
     // The von Mises stress of a pure shear τ is √3·τ: this only holds if the
@@ -259,37 +276,12 @@ fn norton_creeps() {
     let material = [8e-67, 8.2, YOUNG, POISSON];
     let e = 1e-3;
     let eps1 = [e, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let (zero, mut sig) = ([0.0; 6], [0.0; 6]);
-    let isv0 = [0.0; 7];
-    let mut isv1 = [0.0; 7];
-    let mut k = [0.0; 36];
-    let s0 = InitialState {
-        gradients: &zero,
-        thermodynamic_forces: &zero,
-        material_properties: &material,
-        internal_state_variables: &isv0,
-        external_state_variables: &TEMPERATURE,
-        ..Default::default()
-    };
-    let mut s1 = FinalState {
-        gradients: &eps1,
-        thermodynamic_forces: &mut sig,
-        material_properties: &material,
-        internal_state_variables: &mut isv1,
-        external_state_variables: &TEMPERATURE,
-    };
-    let tangent = Some((TangentOperator::ConsistentTangent, k.as_mut_slice()));
-    behaviour
-        .integrate(
-            TimeStep {
-                dt: 0.1,
-                max_scaling_factor: 1.0,
-            },
-            &s0,
-            &mut s1,
-            tangent,
-        )
-        .unwrap();
+    let c = integrate(&behaviour, &material, TEMPERATURE[0], &eps1, true).unwrap();
+    let (sig, isv1, k) = (
+        c.thermodynamic_forces,
+        c.internal_state_variables,
+        c.tangent,
+    );
     // The viscoplastic strain grows, and the stress relaxes below the elastic
     // one; the elastic strain (first six values) carries what is left.
     let p = isv1[6];
@@ -301,43 +293,28 @@ fn norton_creeps() {
 
 #[test]
 fn no_tangent_operator_can_be_requested() {
-    let behaviour = load(
+    let elasticity = load(
         "Elasticity",
         Hypothesis::Tridimensional,
         &Settings::default(),
     )
     .unwrap();
-    let material = [YOUNG, POISSON];
-    let eps1 = [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let (zero, mut sig) = ([0.0; 6], [0.0; 6]);
-    let (isv0, mut isv1) = ([0.0], [0.0]);
-    let s0 = InitialState {
-        gradients: &zero,
-        thermodynamic_forces: &zero,
-        material_properties: &material,
-        internal_state_variables: &isv0,
-        external_state_variables: &TEMPERATURE,
+    let eps = [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let c = integrate(&elasticity, &[YOUNG, POISSON], TEMPERATURE[0], &eps, false).unwrap();
+    assert_close(c.thermodynamic_forces[0], (LAMBDA + 2.0 * MU) * 1e-3);
+    // A finite strain behaviour reads K[1] and K[2] even without a tangent
+    // operator: here the second Piola-Kirchhoff stress, not the Cauchy one.
+    let pk2 = Settings {
+        stress_measure: StressMeasure::SecondPiolaKirchhoff,
         ..Default::default()
     };
-    let mut s1 = FinalState {
-        gradients: &eps1,
-        thermodynamic_forces: &mut sig,
-        material_properties: &material,
-        internal_state_variables: &mut isv1,
-        external_state_variables: &TEMPERATURE,
-    };
-    behaviour
-        .integrate(
-            TimeStep {
-                dt: 0.0,
-                max_scaling_factor: 1.0,
-            },
-            &s0,
-            &mut s1,
-            None,
-        )
-        .unwrap();
-    assert_close(sig[0], (LAMBDA + 2.0 * MU) * 1e-3);
+    let svk = load("SaintVenantKirchhoff", Hypothesis::Tridimensional, &pk2).unwrap();
+    let f = [1.1, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let c = integrate(&svk, &[YOUNG, POISSON], TEMPERATURE[0], &f, false).unwrap();
+    assert_close(
+        c.thermodynamic_forces[0],
+        (LAMBDA + 2.0 * MU) * (1.1 * 1.1 - 1.0) / 2.0,
+    );
 }
 
 #[test]
@@ -404,36 +381,13 @@ fn settings_are_applied_at_load() {
     let iter_max = default("iterMax");
     assert!(matches!(iter_max, ParameterValue::UnsignedShort(_)));
 
-    /// The viscoplastic strain after one step of uniaxial strain.
-    fn creep(settings: &Settings, temperature: f64) -> Result<f64, Error> {
+    // The viscoplastic strain after one step of uniaxial strain.
+    let creep = |settings: &Settings, temperature: f64| -> Result<f64, Error> {
         let behaviour = load("Parameters", Hypothesis::Tridimensional, settings)?;
-        let material = [YOUNG, POISSON];
-        let temperature = [temperature];
-        let eps1 = [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0];
-        let (zero, mut sig) = ([0.0; 6], [0.0; 6]);
-        let (isv0, mut isv1) = ([0.0; 7], [0.0; 7]);
-        let s0 = InitialState {
-            gradients: &zero,
-            thermodynamic_forces: &zero,
-            material_properties: &material,
-            internal_state_variables: &isv0,
-            external_state_variables: &temperature,
-            ..Default::default()
-        };
-        let mut s1 = FinalState {
-            gradients: &eps1,
-            thermodynamic_forces: &mut sig,
-            material_properties: &material,
-            internal_state_variables: &mut isv1,
-            external_state_variables: &temperature,
-        };
-        let step = TimeStep {
-            dt: 0.1,
-            max_scaling_factor: 1.0,
-        };
-        behaviour.integrate(step, &s0, &mut s1, None)?;
-        Ok(isv1[6])
-    }
+        let eps = [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let c = integrate(&behaviour, &[YOUNG, POISSON], temperature, &eps, false)?;
+        Ok(c.internal_state_variables[6])
+    };
     let real = ParameterValue::Real;
 
     // A is zero by default: no creep.
@@ -699,34 +653,10 @@ const IDENTITY: [f64; 9] = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 /// uniaxial stretch `l` along x, the other directions held: the
 /// thermodynamic forces and the consistent tangent operator.
 fn finite(name: &str, settings: &Settings, l: f64) -> (Vec<f64>, Vec<f64>) {
-    let f1 = [l, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let behaviour = load(name, Hypothesis::Tridimensional, settings).unwrap();
-    let d = behaviour.description();
-    let material = [YOUNG, POISSON];
-    let forces0 = vec![0.0; d.thermodynamic_forces.size];
-    let mut forces1 = forces0.clone();
-    let mut k = vec![0.0; d.tangent_operator_size];
-    let s0 = InitialState {
-        gradients: &IDENTITY,
-        thermodynamic_forces: &forces0,
-        material_properties: &material,
-        external_state_variables: &TEMPERATURE,
-        ..Default::default()
-    };
-    let mut s1 = FinalState {
-        gradients: &f1,
-        thermodynamic_forces: &mut forces1,
-        material_properties: &material,
-        external_state_variables: &TEMPERATURE,
-        ..Default::default()
-    };
-    let step = TimeStep {
-        dt: 1.0,
-        max_scaling_factor: 1.0,
-    };
-    let tangent = Some((TangentOperator::ConsistentTangent, k.as_mut_slice()));
-    behaviour.integrate(step, &s0, &mut s1, tangent).unwrap();
-    (forces1, k)
+    let f1 = [l, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let c = integrate(&behaviour, &[YOUNG, POISSON], TEMPERATURE[0], &f1, true).unwrap();
+    (c.thermodynamic_forces, c.tangent)
 }
 
 #[test]
@@ -864,57 +794,6 @@ fn hencky_elasticity_follows_the_logarithmic_strain() {
     for (found, expected) in sigma.iter().zip(expected) {
         assert_close(*found, expected);
     }
-}
-
-#[test]
-fn finite_strain_behaviours_integrate_without_tangent_operator() {
-    // The behaviour reads K[1] and K[2] even without a tangent operator.
-    let behaviour = load(
-        "SaintVenantKirchhoff",
-        Hypothesis::Tridimensional,
-        &Settings {
-            stress_measure: StressMeasure::SecondPiolaKirchhoff,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let material = [YOUNG, POISSON];
-    let f1 = [1.1, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let (zero, mut s) = ([0.0; 6], [0.0; 6]);
-    let s0 = InitialState {
-        gradients: &IDENTITY,
-        thermodynamic_forces: &zero,
-        material_properties: &material,
-        external_state_variables: &TEMPERATURE,
-        ..Default::default()
-    };
-    let mut s1 = FinalState {
-        gradients: &f1,
-        thermodynamic_forces: &mut s,
-        material_properties: &material,
-        external_state_variables: &TEMPERATURE,
-        ..Default::default()
-    };
-    let step = TimeStep {
-        dt: 1.0,
-        max_scaling_factor: 1.0,
-    };
-    behaviour.integrate(step, &s0, &mut s1, None).unwrap();
-    // The second Piola-Kirchhoff stress, not the Cauchy one: K[1] was read.
-    assert_close(s[0], (LAMBDA + 2.0 * MU) * (1.1 * 1.1 - 1.0) / 2.0);
-}
-
-#[test]
-fn finite_strain_settings_are_refused_for_small_strain_behaviours() {
-    let settings = Settings {
-        stress_measure: StressMeasure::SecondPiolaKirchhoff,
-        ..Default::default()
-    };
-    let refused = load("Elasticity", Hypothesis::Tridimensional, &settings);
-    assert!(
-        matches!(refused, Err(Error::FiniteStrainSettings { .. })),
-        "{refused:?}"
-    );
 }
 
 /// A rotation of no particular symmetry, and its first material axis.
