@@ -62,9 +62,9 @@ pub struct Test {
     /// Whether mtest-rs computes, as MTest, the thermal strain of a small
     /// strain behaviour: `@HandleThermalExpansion`, true by default.
     pub handle_thermal_expansion: bool,
-    /// Every evolution named in the file, not resolved (`@Real`,
-    /// `@Evolution`, material properties, external state variables).
-    pub evolutions: Vec<(String, Evolution)>,
+    /// The temperature from which the thermal strain is counted: the
+    /// constant `ThermalExpansionReferenceTemperature`, 293.15 by default.
+    pub reference_temperature: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -329,7 +329,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
         initial_stress: None,
         linear_prediction: false,
         handle_thermal_expansion: true,
-        evolutions: Vec::new(),
+        reference_temperature: 293.15,
     };
     // The evolutions declared so far, usable in the expressions: by `@Real`,
     // `@Evolution`, and the material properties and external state
@@ -405,14 +405,12 @@ pub fn parse(source: &str) -> Result<Test, String> {
                 test.behaviour = tokens.text()?;
                 // `{stress_measure : PK1, tangent_operator : DS_DEGL}`, the
                 // names or values quoted or not, as MTest reads them.
+                let word = |tokens: &mut Tokens| match tokens.next()? {
+                    (Token::Word(w) | Token::Text(w), line) => Ok((w, line)),
+                    (token, line) => Err(format!("line {line}: expected a name, found {token:?}")),
+                };
                 if tokens.next_if(&Token::Symbol('{')) {
                     loop {
-                        let word = |tokens: &mut Tokens| match tokens.next()? {
-                            (Token::Word(w) | Token::Text(w), line) => Ok((w, line)),
-                            (token, line) => {
-                                Err(format!("line {line}: expected a name, found {token:?}"))
-                            }
-                        };
                         let (option, _) = word(&mut tokens)?;
                         tokens.symbol(':')?;
                         let (value, line) = word(&mut tokens)?;
@@ -764,22 +762,27 @@ pub fn parse(source: &str) -> Result<Test, String> {
         return Err("`@Times` must give at least two times".to_owned());
     }
     // The names in the functions are those of the whole file.
-    let named = test
+    for (name, evolution) in test
         .material_properties
         .iter_mut()
         .chain(&mut test.external_state_variables)
-        .map(|(name, evolution)| (&*name, evolution))
-        .chain(
-            test.imposed
-                .iter_mut()
-                .map(|(_, component, evolution)| (&*component, evolution)),
-        );
-    for (name, evolution) in named {
+    {
         *evolution = evolution
             .resolve(&evolutions)
             .map_err(|e| format!("`{name}`: {e}"))?;
     }
-    test.evolutions = evolutions;
+    for (_, component, evolution) in &mut test.imposed {
+        *evolution = evolution
+            .resolve(&evolutions)
+            .map_err(|e| format!("`{component}`: {e}"))?;
+    }
+    let reference = "ThermalExpansionReferenceTemperature";
+    if let Some((_, evolution)) = evolutions.iter().rev().find(|(name, _)| name == reference) {
+        test.reference_temperature = evolution
+            .resolve(&evolutions)?
+            .constant()
+            .ok_or_else(|| format!("`{reference}` must be a constant"))?;
+    }
     Ok(test)
 }
 

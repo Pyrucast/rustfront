@@ -72,7 +72,6 @@ pub fn run(
             d.name
         ));
     }
-    // The gradients (strain or deformation gradient), and the stress.
     // The size of the gradients (strain or deformation gradient) and of the
     // stress (the Cauchy stress for finite strain).
     let (symmetric, unsymmetric) = suffixes(test.hypothesis);
@@ -182,9 +181,6 @@ pub fn run(
             })
             .collect()
     };
-    let values = |evolutions: &[&Evolution], t: f64| -> Vec<f64> {
-        evolutions.iter().map(|e| e.value(t)).collect()
-    };
 
     // The initial internal state variables: zero unless given.
     let mut isv0 = vec![0.0; d.internal_state_variables.size];
@@ -270,63 +266,44 @@ pub fn run(
         .count();
     let unknowns = n + multipliers;
 
-    // The unknowns at the beginning of the step: strains, then multipliers.
-    // A deformation gradient starts from the identity: its first three
-    // components are diagonal.
     // As MTest, the thermal strain of a small strain behaviour, subtracted
-    // from the strain it is given: α (T - T_ref) on the diagonal, from the
-    // evolutions `Temperature` and `ThermalExpansion` (`ThermalExpansion1`
-    // to `3` for an orthotropic behaviour, in its material frame), and the
-    // constant `ThermalExpansionReferenceTemperature`, 293.15 by default.
-    let named = |name: &str| -> Result<Option<Evolution>, String> {
-        test.evolutions
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .map(|(_, e)| {
-                e.resolve(&test.evolutions)
-                    .map_err(|e| format!("`{name}`: {e}"))
-            })
-            .transpose()
-    };
-    let reference = match named("ThermalExpansionReferenceTemperature")? {
-        Some(e) => e
-            .constant()
-            .ok_or("`ThermalExpansionReferenceTemperature` must be a constant")?,
-        None => 293.15,
-    };
-    let coefficients = match d.symmetry {
-        Symmetry::Isotropic => &thermal[..1],
-        Symmetry::Orthotropic => &thermal[1..],
+    // from the strain it is given: α (T − T_ref) on the diagonal, from the
+    // temperature and the coefficients `ThermalExpansion` (the same in the
+    // three directions) or, for an orthotropic behaviour, `ThermalExpansion1`
+    // to `3` in its material frame.
+    let coefficients: Vec<&Evolution> = match d.symmetry {
+        Symmetry::Isotropic => [thermal[0]; 3],
+        Symmetry::Orthotropic => [thermal[1], thermal[2], thermal[3]],
     }
     .iter()
-    .map(|name| named(name))
-    .collect::<Result<Option<Vec<_>>, _>>()?;
-    let expansion = match (named("Temperature")?, coefficients) {
-        (Some(temperature), Some(coefficients))
-            if small_strain && test.handle_thermal_expansion =>
-        {
-            Some((temperature, coefficients))
-        }
-        _ => None,
-    };
-    let thermal_strain = |time: f64| -> Result<Vec<f64>, String> {
+    .filter_map(|name| {
+        let property = test.material_properties.iter().find(|(n, _)| n == name);
+        property.map(|(_, evolution)| evolution)
+    })
+    .collect();
+    // Only when the test gives the temperature and every coefficient.
+    let temperature = given("Temperature")
+        .filter(|_| small_strain && test.handle_thermal_expansion && coefficients.len() == 3);
+    let thermal_strain = |time: f64| -> Vec<f64> {
         let mut e = vec![0.0; n];
-        if let Some((temperature, coefficients)) = &expansion {
-            let difference = temperature.value(time) - reference;
-            for (i, e) in e.iter_mut().take(3).enumerate() {
-                *e = coefficients[i.min(coefficients.len() - 1)].value(time) * difference;
+        if let Some(temperature) = temperature {
+            let difference = temperature.value(time) - test.reference_temperature;
+            for i in 0..3 {
+                e[i] = coefficients[i].value(time) * difference;
             }
-            if let (Some(r), 3) = (&test.rotation, coefficients.len()) {
+            if let (Some(r), Symmetry::Orthotropic) = (&test.rotation, d.symmetry) {
                 behaviour
                     .rotate_gradients(r, Frame::Global, &mut e)
-                    .map_err(|e| e.to_string())?;
+                    .expect("the strain of an orthotropic small strain behaviour rotates");
             }
         }
-        Ok(e)
+        e
     };
 
-    // The state at the first time: at rest, or as the test gives it.
+    // The state at the first time: at rest, or as the test gives it. The
+    // unknowns are the strains (or the deformation gradient, the identity at
+    // rest: its first three components are its diagonal), then the
+    // multipliers.
     let mut u0 = vec![0.0; unknowns];
     if finite_strain {
         u0[..3].fill(1.0);
@@ -356,14 +333,15 @@ pub fn run(
     // operator gets right; fixed in TFEL's master branch, followed here.
     // With imposed shear components, the multipliers absorb the difference:
     // the same results, one more iteration for that MTest.
-    let stress_rows: Vec<(usize, usize)> = if finite_strain {
-        (0..3)
-            .map(|i| (i, i))
-            .chain((0..m - 3).flat_map(|i| [(3 + 2 * i, 3 + i), (4 + 2 * i, 3 + i)]))
-            .collect()
-    } else {
-        (0..m).map(|i| (i, i)).collect()
-    };
+    let mut stress_rows = Vec::new();
+    for s in 0..m {
+        if finite_strain && s >= 3 {
+            stress_rows.push((2 * s - 3, s));
+            stress_rows.push((2 * s - 2, s));
+        } else {
+            stress_rows.push((s, s));
+        }
+    }
     let (mut stored_energy, mut dissipated_energy) = (0.0, 0.0);
     let mut k = vec![0.0; m * n];
     // MTest scales the multipliers by the largest term of the first tangent
@@ -397,8 +375,9 @@ pub fn run(
         let end = test.times[next];
         let target = (t + dt).min(end);
         let (material0, material1) = (material_values(t)?, material_values(target)?);
-        let (thermal0, thermal1) = (thermal_strain(t)?, thermal_strain(target)?);
-        let (external0, external1) = (values(&external, t), values(&external, target));
+        let (thermal0, thermal1) = (thermal_strain(t), thermal_strain(target));
+        let external0: Vec<f64> = external.iter().map(|e| e.value(t)).collect();
+        let external1: Vec<f64> = external.iter().map(|e| e.value(target)).collect();
         // The iterations start from the previous state, or with a linear
         // prediction, as MTest, from its extrapolation along the last step.
         let mut u1 = match &previous {
@@ -414,13 +393,6 @@ pub fn run(
         let mut iterations = 0;
         let outcome = loop {
             iterations += 1;
-            // An orthotropic behaviour integrates in its material frame, as
-            // in MTest: the gradients and the stress at the beginning of the
-            // step are rotated to it, the stress and the tangent operator it
-            // computes back to the global frame. The internal state variables
-            // stay in the material frame.
-            // For finite strain, the stress the behaviour expects, from the
-            // Cauchy stress.
             // The strain the behaviour sees: without the thermal strain.
             let (mut g0, mut g1) = (u0[..n].to_vec(), u1[..n].to_vec());
             for (g, e) in g0
@@ -430,11 +402,18 @@ pub fn run(
             {
                 *g -= e;
             }
+            // For finite strain, the stress the behaviour expects, from the
+            // Cauchy stress.
             let mut sig0 = if finite_strain {
                 finite_strain::from_cauchy(test.stress_measure, &stress0, &g0)
             } else {
                 stress0.clone()
             };
+            // An orthotropic behaviour integrates in its material frame, as
+            // in MTest: the gradients and the stress at the beginning of the
+            // step are rotated to it, the stress and the tangent operator it
+            // computes back to the global frame. The internal state variables
+            // stay in the material frame.
             if let Some(r) = &test.rotation {
                 behaviour
                     .rotate_gradients(r, Frame::Material, &mut g0)
@@ -526,26 +505,31 @@ pub fn run(
             }
 
             // δu = system⁻¹·residual: Gauss elimination with partial
-            // pivoting, then u1 −= δu.
-            let m = unknowns;
+            // pivoting, then u1 −= δu. `system` is row major, of
+            // `unknowns` × `unknowns` values.
+            let size = unknowns;
             let mut delta = residual.clone();
             let mut singular = false;
-            for c in 0..m {
-                let pivot = (c..m)
-                    .max_by(|&x, &y| system[m * x + c].abs().total_cmp(&system[m * y + c].abs()))
-                    .unwrap_or(c);
-                if system[m * pivot + c] == 0.0 {
+            for c in 0..size {
+                // The row of the largest value of the column, from row c.
+                let mut pivot = c;
+                for row in c + 1..size {
+                    if system[size * row + c].abs() > system[size * pivot + c].abs() {
+                        pivot = row;
+                    }
+                }
+                if system[size * pivot + c] == 0.0 {
                     singular = true;
                     break;
                 }
-                for j in 0..m {
-                    system.swap(m * c + j, m * pivot + j);
+                for j in 0..size {
+                    system.swap(size * c + j, size * pivot + j);
                 }
                 delta.swap(c, pivot);
-                for row in c + 1..m {
-                    let factor = system[m * row + c] / system[m * c + c];
-                    for j in c..m {
-                        system[m * row + j] -= factor * system[m * c + j];
+                for row in c + 1..size {
+                    let factor = system[size * row + c] / system[size * c + c];
+                    for j in c..size {
+                        system[size * row + j] -= factor * system[size * c + j];
                     }
                     delta[row] -= factor * delta[c];
                 }
@@ -553,9 +537,11 @@ pub fn run(
             if singular {
                 break Err("singular system".to_owned());
             }
-            for row in (0..m).rev() {
-                let known: f64 = (row + 1..m).map(|j| system[m * row + j] * delta[j]).sum();
-                delta[row] = (delta[row] - known) / system[m * row + row];
+            for row in (0..size).rev() {
+                let known: f64 = (row + 1..size)
+                    .map(|j| system[size * row + j] * delta[j])
+                    .sum();
+                delta[row] = (delta[row] - known) / system[size * row + row];
             }
             for (u, d) in u1.iter_mut().zip(&delta) {
                 *u -= d;
