@@ -3,8 +3,21 @@
 
 use crate::Error;
 
-/// The frame [`crate::Behaviour::rotate_gradients`] and its siblings rotate
-/// values to.
+/// What [`crate::Behaviour::rotate`] rotates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rotated {
+    /// The gradients: to the material frame before an integration.
+    Gradients,
+    /// The thermodynamic forces, for a finite strain behaviour in the stress
+    /// measure of the [`crate::Settings`] given at load: to the material
+    /// frame at the beginning of a step, back to the global frame at its end.
+    ThermodynamicForces,
+    /// The tangent operator, every block, for a finite strain behaviour the
+    /// one of the [`crate::Settings`] given at load: back to the global frame.
+    TangentOperator,
+}
+
+/// The frame [`crate::Behaviour::rotate`] rotates values to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frame {
     /// The frame of the structure, in which the caller works.

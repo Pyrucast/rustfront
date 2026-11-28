@@ -48,24 +48,18 @@ impl Symbols<'_> {
     }
 
     /// The `n` strings of the array `suffix`. A single string, exported as a
-    /// `const char*` variable, is an array of one.
+    /// `const char*` variable, is an array of one. MFront writes them from
+    /// its UTF-8 sources.
     pub(crate) fn strings(&self, suffix: &str, n: usize) -> Result<Vec<String>, Error> {
         // SAFETY: MFront exports these symbols as arrays of `n` NUL-terminated
         // strings.
         let array =
             unsafe { core::slice::from_raw_parts(self.get::<*const *const c_char>(suffix)?, n) };
-        array
+        // SAFETY: as above.
+        Ok(array
             .iter()
-            .map(|&s| {
-                // SAFETY: as above.
-                unsafe { CStr::from_ptr(s) }
-                    .to_str()
-                    .map(str::to_owned)
-                    .map_err(|_| Error::InvalidString {
-                        symbol: format!("{}_{suffix}", self.name),
-                    })
-            })
-            .collect()
+            .map(|&s| unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned())
+            .collect())
     }
 
     /// The `n` integers of the array `suffix`.

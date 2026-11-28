@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use rustfront::voigt::{self, Shear};
 use rustfront::{
     Behaviour, Error, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis, InitialState,
-    MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotation, Settings, StressMeasure,
-    Symmetry, TangentOperator, TimeStep, VariableType,
+    MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotated, Rotation, Settings,
+    StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
 };
 
 const YOUNG: f64 = 200e9;
@@ -975,20 +975,20 @@ fn rotations_take_the_material_axes_as_columns() {
     // along the first axis in the material frame.
     let mut eps: Vec<f64> = dyad(a, true).iter().map(|x| 1e-3 * x).collect();
     behaviour
-        .rotate_gradients(&r, Frame::Material, &mut eps)
+        .rotate(Rotated::Gradients, &r, Frame::Material, &mut eps)
         .unwrap();
     assert_all_close(&eps, &[1e-3, 0.0, 0.0, 0.0, 0.0, 0.0], 1e-18);
     // A stress along the first material axis is along a in the global frame,
     let mut sig = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     behaviour
-        .rotate_thermodynamic_forces(&r, Frame::Global, &mut sig)
+        .rotate(Rotated::ThermodynamicForces, &r, Frame::Global, &mut sig)
         .unwrap();
     assert_all_close(&sig, &dyad(a, true), 1e-15);
     // and a tangent operator 11-11 is (a⊗a)⊗(a⊗a).
     let mut k = [0.0; 36];
     k[0] = 1.0;
     behaviour
-        .rotate_tangent_operator(&r, Frame::Global, &mut k)
+        .rotate(Rotated::TangentOperator, &r, Frame::Global, &mut k)
         .unwrap();
     let t = dyad(a, true);
     let expected: Vec<f64> = t
@@ -1008,7 +1008,7 @@ fn rotations_take_the_material_axes_as_columns() {
     let r = Rotation::from_axes([c, s, 0.0], [-s, c, 0.0]).unwrap();
     let mut eps = [c * c, s * s, 0.0, 2_f64.sqrt() * c * s].map(|x| 1e-3 * x);
     behaviour
-        .rotate_gradients(&r, Frame::Material, &mut eps)
+        .rotate(Rotated::Gradients, &r, Frame::Material, &mut eps)
         .unwrap();
     assert_all_close(&eps, &[1e-3, 0.0, 0.0, 0.0], 1e-18);
 }
@@ -1025,24 +1025,29 @@ fn rotations_go_back_and_forth_for_many_points() {
     // Two points: rotating them together or one by one gives the same, and
     // rotating back gives the values again.
     let values: Vec<f64> = (0..72).map(|i| f64::from(i).sin()).collect();
-    for (rotate, size) in [
-        (
-            Behaviour::rotate_gradients as fn(&Behaviour, &Rotation, Frame, &mut [f64]) -> _,
-            6,
-        ),
-        (Behaviour::rotate_thermodynamic_forces, 6),
-        (Behaviour::rotate_tangent_operator, 36),
+    for (what, size) in [
+        (Rotated::Gradients, 6),
+        (Rotated::ThermodynamicForces, 6),
+        (Rotated::TangentOperator, 36),
     ] {
         let original = &values[..2 * size];
         let mut both = original.to_vec();
-        rotate(&behaviour, &r, Frame::Material, &mut both).unwrap();
+        behaviour
+            .rotate(what, &r, Frame::Material, &mut both)
+            .unwrap();
         let mut first = original[..size].to_vec();
         let mut second = original[size..].to_vec();
-        rotate(&behaviour, &r, Frame::Material, &mut first).unwrap();
-        rotate(&behaviour, &r, Frame::Material, &mut second).unwrap();
+        behaviour
+            .rotate(what, &r, Frame::Material, &mut first)
+            .unwrap();
+        behaviour
+            .rotate(what, &r, Frame::Material, &mut second)
+            .unwrap();
         assert_eq!(both, [first, second].concat());
         assert_ne!(both, original);
-        rotate(&behaviour, &r, Frame::Global, &mut both).unwrap();
+        behaviour
+            .rotate(what, &r, Frame::Global, &mut both)
+            .unwrap();
         for (found, expected) in both.iter().zip(original) {
             assert!((found - expected).abs() < 1e-14, "{found} {expected}");
         }
@@ -1090,7 +1095,7 @@ fn finite_strain_rotations_follow_the_settings() {
             .map(|(i, d)| i + (l - 1.0) * d)
             .collect();
         behaviour
-            .rotate_gradients(&r, Frame::Material, &mut f)
+            .rotate(Rotated::Gradients, &r, Frame::Material, &mut f)
             .unwrap();
         assert_all_close(&f, &[l, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1e-15);
         // The stress measure: a symmetric tensor, but the first
@@ -1101,7 +1106,7 @@ fn finite_strain_rotations_follow_the_settings() {
         let mut forces = vec![0.0; rows];
         forces[0] = 1.0;
         behaviour
-            .rotate_thermodynamic_forces(&r, Frame::Global, &mut forces)
+            .rotate(Rotated::ThermodynamicForces, &r, Frame::Global, &mut forces)
             .unwrap();
         assert_all_close(&forces, &dyad(a, rows == 6), 1e-15);
         // The tangent operator: the derivative of a symmetric tensor, but
@@ -1111,7 +1116,7 @@ fn finite_strain_rotations_follow_the_settings() {
         let mut k = vec![0.0; d.tangent_operator_size];
         k[0] = 1.0;
         behaviour
-            .rotate_tangent_operator(&r, Frame::Global, &mut k)
+            .rotate(Rotated::TangentOperator, &r, Frame::Global, &mut k)
             .unwrap();
         let (of, with_respect_to) = (dyad(a, k.len() != 81), dyad(a, k.len() == 36));
         let expected: Vec<f64> = of
@@ -1131,7 +1136,7 @@ fn rotations_are_refused_when_unavailable() {
         &Settings::default(),
     )
     .unwrap();
-    let refused = isotropic.rotate_gradients(&r, Frame::Material, &mut [0.0; 6]);
+    let refused = isotropic.rotate(Rotated::Gradients, &r, Frame::Material, &mut [0.0; 6]);
     assert!(
         matches!(refused, Err(Error::NotOrthotropic { .. })),
         "{refused:?}"
@@ -1142,7 +1147,7 @@ fn rotations_are_refused_when_unavailable() {
         &Settings::default(),
     )
     .unwrap();
-    let refused = vectors.rotate_gradients(&r, Frame::Material, &mut [0.0; 3]);
+    let refused = vectors.rotate(Rotated::Gradients, &r, Frame::Material, &mut [0.0; 3]);
     assert!(
         matches!(&refused, Err(Error::UnsupportedRotation { variable, .. }) if variable == "TemperatureGradient"),
         "{refused:?}"
@@ -1153,7 +1158,12 @@ fn rotations_are_refused_when_unavailable() {
         &Settings::default(),
     )
     .unwrap();
-    let refused = orthotropic.rotate_thermodynamic_forces(&r, Frame::Global, &mut [0.0; 7]);
+    let refused = orthotropic.rotate(
+        Rotated::ThermodynamicForces,
+        &r,
+        Frame::Global,
+        &mut [0.0; 7],
+    );
     assert!(
         matches!(
             refused,

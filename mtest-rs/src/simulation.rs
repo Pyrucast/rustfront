@@ -4,7 +4,7 @@
 
 use rustfront::{
     Behaviour, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis, InitialState,
-    MaterialProperty, StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
+    MaterialProperty, Rotated, StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
 };
 
 use crate::finite_strain;
@@ -293,7 +293,7 @@ pub fn run(
             }
             if let (Some(r), Symmetry::Orthotropic) = (&test.rotation, d.symmetry) {
                 behaviour
-                    .rotate_gradients(r, Frame::Global, &mut e)
+                    .rotate(Rotated::Gradients, r, Frame::Global, &mut e)
                     .expect("the strain of an orthotropic small strain behaviour rotates");
             }
         }
@@ -416,10 +416,17 @@ pub fn run(
             // stay in the material frame.
             if let Some(r) = &test.rotation {
                 behaviour
-                    .rotate_gradients(r, Frame::Material, &mut g0)
-                    .and_then(|()| behaviour.rotate_gradients(r, Frame::Material, &mut g1))
+                    .rotate(Rotated::Gradients, r, Frame::Material, &mut g0)
                     .and_then(|()| {
-                        behaviour.rotate_thermodynamic_forces(r, Frame::Material, &mut sig0)
+                        behaviour.rotate(Rotated::Gradients, r, Frame::Material, &mut g1)
+                    })
+                    .and_then(|()| {
+                        behaviour.rotate(
+                            Rotated::ThermodynamicForces,
+                            r,
+                            Frame::Material,
+                            &mut sig0,
+                        )
                     })
                     .map_err(|e| e.to_string())?;
             }
@@ -453,9 +460,9 @@ pub fn run(
             };
             if let Some(r) = &test.rotation {
                 behaviour
-                    .rotate_thermodynamic_forces(r, Frame::Global, &mut forces)
+                    .rotate(Rotated::ThermodynamicForces, r, Frame::Global, &mut forces)
                     .and_then(|()| {
-                        behaviour.rotate_tangent_operator(r, Frame::Global, &mut tangent)
+                        behaviour.rotate(Rotated::TangentOperator, r, Frame::Global, &mut tangent)
                     })
                     .map_err(|e| e.to_string())?;
             }

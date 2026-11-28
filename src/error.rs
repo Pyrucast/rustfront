@@ -24,11 +24,6 @@ pub enum Error {
         /// The symbol searched for.
         symbol: String,
     },
-    /// A string exported by the library is not valid UTF-8.
-    InvalidString {
-        /// The symbol holding the string.
-        symbol: String,
-    },
     /// The library was generated for another interface than `generic`.
     NotGeneric {
         /// The behaviour, model or material property.
@@ -65,14 +60,6 @@ pub enum Error {
         /// The `_BehaviourType` symbol: 3 for a cohesive zone model.
         code: u16,
     },
-    /// A finite strain behaviour of another kinematic than the deformation
-    /// gradient and the Cauchy stress.
-    UnsupportedKinematic {
-        /// The behaviour.
-        name: String,
-        /// The `_BehaviourKinematic` symbol; 3 is the one supported.
-        kinematic: u16,
-    },
     /// [`crate::Settings`] chooses a stress measure or a tangent operator for
     /// a behaviour that is not a finite strain one.
     FiniteStrainSettings {
@@ -95,12 +82,6 @@ pub enum Error {
         variable: String,
         /// Its type code in MFront's encoding.
         code: i32,
-    },
-    /// A block of the tangent operator names a variable the behaviour does not
-    /// declare.
-    InvalidTangentOperatorBlock {
-        /// The unknown variable.
-        variable: String,
     },
     /// The string is not the name of a modelling hypothesis.
     UnknownHypothesis(String),
@@ -135,8 +116,8 @@ pub enum Error {
         /// The length given.
         found: usize,
     },
-    /// An array given to [`crate::Behaviour::rotate_gradients`] or its
-    /// siblings does not hold whole points.
+    /// An array given to [`crate::Behaviour::rotate`] does not hold whole
+    /// points.
     IncompletePoint {
         /// The array: `gradients`, `thermodynamic forces` or `tangent operator`.
         array: &'static str,
@@ -198,9 +179,6 @@ impl fmt::Display for Error {
             Error::MissingSymbol { symbol } => {
                 write!(f, "the library does not export the symbol `{symbol}`")
             }
-            Error::InvalidString { symbol } => {
-                write!(f, "the symbol `{symbol}` is not a valid UTF-8 string")
-            }
             Error::NotGeneric { name, interface } => write!(
                 f,
                 "`{name}` was generated for the `{interface}` interface, \
@@ -222,11 +200,6 @@ impl fmt::Display for Error {
                 f,
                 "`{name}` is a cohesive zone model (behaviour type {code}): not supported yet"
             ),
-            Error::UnsupportedKinematic { name, kinematic } => write!(
-                f,
-                "`{name}` is a finite strain behaviour of kinematic {kinematic}, \
-                 only the deformation gradient and the Cauchy stress (3) are supported"
-            ),
             Error::FiniteStrainSettings { name } => write!(
                 f,
                 "`{name}` is not a finite strain behaviour: it has no stress measure \
@@ -244,10 +217,6 @@ impl fmt::Display for Error {
             Error::UnsupportedVariableType { variable, code } => write!(
                 f,
                 "the variable `{variable}` has a type (code {code}) that is not supported yet"
-            ),
-            Error::InvalidTangentOperatorBlock { variable } => write!(
-                f,
-                "the tangent operator names `{variable}`, which the behaviour does not declare"
             ),
             Error::UnknownHypothesis(name) => {
                 write!(f, "`{name}` is not a modelling hypothesis")
