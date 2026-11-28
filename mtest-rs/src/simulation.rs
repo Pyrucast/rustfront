@@ -10,31 +10,23 @@ use rustfront::{
 use crate::finite_strain;
 use crate::input::{Evolution, Imposed, Test};
 
-/// The suffixes of the components of a symmetric tensor, in TFEL's order:
-/// `EXX`, `SRZ`, `ElasticStrainYY`, …
-pub fn stensor_suffixes(hypothesis: Hypothesis) -> &'static [&'static str] {
+/// The suffixes of the components of a symmetric tensor (`EXX`, `SRZ`,
+/// `ElasticStrainYY`, …) and of an unsymmetric one (`FXX`, `FZR`, …), in
+/// TFEL's order.
+pub fn suffixes(hypothesis: Hypothesis) -> (&'static [&'static str], &'static [&'static str]) {
     match hypothesis {
         Hypothesis::AxisymmetricalGeneralisedPlaneStrain
-        | Hypothesis::AxisymmetricalGeneralisedPlaneStress => &["RR", "ZZ", "TT"],
-        Hypothesis::Axisymmetrical => &["RR", "ZZ", "TT", "RZ"],
-        Hypothesis::PlaneStress | Hypothesis::PlaneStrain | Hypothesis::GeneralisedPlaneStrain => {
-            &["XX", "YY", "ZZ", "XY"]
+        | Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
+            (&["RR", "ZZ", "TT"], &["RR", "ZZ", "TT"])
         }
-        Hypothesis::Tridimensional => &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
-    }
-}
-
-/// The suffixes of the components of an unsymmetric tensor, in TFEL's order:
-/// `XX YY ZZ XY YX XZ ZX YZ ZY` in 3D, those of `FXX`…
-pub fn tensor_suffixes(hypothesis: Hypothesis) -> &'static [&'static str] {
-    match hypothesis {
-        Hypothesis::AxisymmetricalGeneralisedPlaneStrain
-        | Hypothesis::AxisymmetricalGeneralisedPlaneStress => &["RR", "ZZ", "TT"],
-        Hypothesis::Axisymmetrical => &["RR", "ZZ", "TT", "RZ", "ZR"],
+        Hypothesis::Axisymmetrical => (&["RR", "ZZ", "TT", "RZ"], &["RR", "ZZ", "TT", "RZ", "ZR"]),
         Hypothesis::PlaneStress | Hypothesis::PlaneStrain | Hypothesis::GeneralisedPlaneStrain => {
-            &["XX", "YY", "ZZ", "XY", "YX"]
+            (&["XX", "YY", "ZZ", "XY"], &["XX", "YY", "ZZ", "XY", "YX"])
         }
-        Hypothesis::Tridimensional => &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
+        Hypothesis::Tridimensional => (
+            &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
+            &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
+        ),
     }
 }
 
@@ -83,9 +75,10 @@ pub fn run(
     // The gradients (strain or deformation gradient), and the stress.
     // The size of the gradients (strain or deformation gradient) and of the
     // stress (the Cauchy stress for finite strain).
+    let (symmetric, unsymmetric) = suffixes(test.hypothesis);
     let n = d.gradients.size;
     let m = if finite_strain {
-        stensor_suffixes(test.hypothesis).len()
+        symmetric.len()
     } else {
         d.thermodynamic_forces.size
     };
@@ -219,11 +212,11 @@ pub fn run(
     let mut constraints: Vec<(Imposed, usize, &Evolution)> = Vec::new();
     // The components: `EXX`… or `FXX`…, and `SXX`…
     let gradient = if finite_strain {
-        ('F', tensor_suffixes(test.hypothesis))
+        ('F', unsymmetric)
     } else {
-        ('E', stensor_suffixes(test.hypothesis))
+        ('E', symmetric)
     };
-    let stress = ('S', stensor_suffixes(test.hypothesis));
+    let stress = ('S', symmetric);
     for (kind, component, evolution) in &test.imposed {
         let (prefix, suffixes) = match kind {
             Imposed::Strain => gradient,

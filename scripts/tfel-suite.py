@@ -12,7 +12,9 @@ test_generic and test_generic_fs, one .mtest file each. Every test, and a
 finite strain one for every stress measure and tangent operator, is run by
 MTest and by mtest-rs once its placeholders (@library@, ...) are replaced
 and its results asked with 14 digits, then the two result files are compared
-by compare.py, the differences below 1e-20 taken as round-off of zeros.
+by compare.py, the differences below 1e-20 taken as round-off of zeros: to
+1e-12 relative, and to 1e-9 for the behaviours whose numerical Jacobian
+amplifies the round-off.
 
 Nothing of TFEL is copied into the repository: everything is written in the
 work directory, target/tfel-suite by default. report.txt there gives the
@@ -134,15 +136,11 @@ def run(case, test, finite_strain, reference, will_fail):
         return "MTest fails", "timeout" if mtest is None else f"exit {mtest}"
     if rs != 0:
         return "mtest-rs fails", message
-    def compare(rtol):
-        command = [sys.executable, "-I", str(root / "scripts" / "compare.py"), "--rtol", rtol, "--atol", "1e-20"]
-        return execute([*command, f"{case}.res", f"{case}-rs.res"])[0] == 0
-
-    if compare("1e-12"):
-        return "agree", ""
     # A behaviour with a numerical Jacobian amplifies the round-off.
-    if compare("1e-9"):
-        return "agree to 1e-9", ""
+    for rtol, kind in [("1e-12", "agree"), ("1e-9", "agree to 1e-9")]:
+        compare = [sys.executable, "-I", str(root / "scripts" / "compare.py"), "--rtol", rtol, "--atol", "1e-20"]
+        if execute([*compare, f"{case}.res", f"{case}-rs.res"])[0] == 0:
+            return kind, ""
     # Two mistakes of the MTest of TFEL 5.1 in finite strain: it converts the
     # Piola-Kirchhoff stress of an orthotropic behaviour with the deformation
     # gradient of the global frame, and assembles a residual of its own,
@@ -157,17 +155,20 @@ with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
     outcomes = list(pool.map(lambda r: run(*r), runs))
 
 
-def reason(message):
-    """A failure of mtest-rs, without what changes from one case to another."""
-    message = re.sub(r"^mtest-rs: ", "", message)
-    message = re.sub(r"^\S+\.mtest: ", "", message)
-    message = re.sub(r"line \d+: ", "", message)
-    message = re.sub(r"`(?!@)[^`]*`", "`…`", message)
-    return re.sub(r"\d+(\.\d+)?(e[-+]?\d+)?", "N", message)
-
-
 kinds = collections.Counter(kind for kind, _ in outcomes)
-reasons = collections.Counter(reason(d) for k, d in outcomes if k == "mtest-rs fails")
+# Why mtest-rs fails, without what changes from one case to another.
+reasons = collections.Counter()
+for kind, message in outcomes:
+    if kind == "mtest-rs fails":
+        for pattern, replacement in [
+            (r"^mtest-rs: ", ""),
+            (r"^\S+\.mtest: ", ""),
+            (r"line \d+: ", ""),
+            (r"`(?!@)[^`]*`", "`…`"),
+            (r"\d+(\.\d+)?(e[-+]?\d+)?", "N"),
+        ]:
+            message = re.sub(pattern, replacement, message)
+        reasons[message] += 1
 tests_by_kind = collections.defaultdict(set)
 for (case, test, *_), (kind, _) in zip(runs, outcomes):
     tests_by_kind[kind].add(test)

@@ -62,7 +62,7 @@ fn main() -> ExitCode {
 
         // The columns, described as MTest does.
         let d = behaviour.description();
-        let suffixes = simulation::stensor_suffixes(test.hypothesis);
+        let (suffixes, unsymmetric) = simulation::suffixes(test.hypothesis);
         let mut text = String::from("# first column: time\n");
         let mut column = 2;
         // The strain and the stress, or the deformation gradient and the
@@ -70,11 +70,7 @@ fn main() -> ExitCode {
         let tensors = match d.gradients.list.first().map(|g| g.variable_type) {
             None => vec![],
             Some(VariableType::Tensor) => vec![
-                (
-                    "F",
-                    "deformation gradient",
-                    simulation::tensor_suffixes(test.hypothesis),
-                ),
+                ("F", "deformation gradient", unsymmetric),
                 ("S", "Cauchy stress", suffixes),
             ],
             Some(_) => vec![("E", "strain", suffixes), ("S", "stress", suffixes)],

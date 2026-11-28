@@ -7,7 +7,7 @@
 //! dσ = dτ/J − σ·tr(F⁻¹·dF).
 
 use std::f64::consts::SQRT_2;
-use std::ops::{Add, Mul, Sub};
+use std::ops::{Add, Mul};
 
 use rustfront::{FiniteStrainTangentOperator, StressMeasure};
 
@@ -116,13 +116,6 @@ impl Add for Tensor {
     }
 }
 
-impl Sub for Tensor {
-    type Output = Tensor;
-    fn sub(self, b: Tensor) -> Tensor {
-        self + b * -1.0
-    }
-}
-
 /// The stress the behaviour expects at the beginning of the step, in its
 /// `measure`, from the Cauchy stress `sigma` and the deformation gradient
 /// `f`.
@@ -214,7 +207,7 @@ pub fn to_cauchy(
             }
         };
         let dj = (inverse * df).0;
-        let dsigma = dtau * (1.0 / j) - sigma * (dj[0][0] + dj[1][1] + dj[2][2]);
+        let dsigma = dtau * (1.0 / j) + sigma * -(dj[0][0] + dj[1][1] + dj[2][2]);
         for (i, v) in dsigma.symmetric_values(m).into_iter().enumerate() {
             k[i * n + c] = v;
         }
@@ -229,25 +222,21 @@ mod tests {
     const LAMBDA: f64 = 120e9;
     const MU: f64 = 80e9;
 
-    /// A deformation gradient of no particular symmetry: of 9 components
-    /// in 3D, of 5 in 2D (no out-of-plane shear).
-    fn gradient(n: usize) -> Vec<f64> {
-        [1.05, 0.97, 1.02, 0.03, -0.02, 0.04, 0.01, -0.03, 0.02][..n].to_vec()
-    }
+    /// A deformation gradient of no particular symmetry: its first 9
+    /// components in 3D, 5 in 2D (no out-of-plane shear).
+    const GRADIENT: [f64; 9] = [1.05, 0.97, 1.02, 0.03, -0.02, 0.04, 0.01, -0.03, 0.02];
 
-    /// The second Piola-Kirchhoff stress of the Saint Venant-Kirchhoff law,
-    /// S = λ tr(E) I + 2μ E.
-    fn pk2(f: Tensor) -> Tensor {
-        let e = (f.transpose() * f - Tensor::unsymmetric(&[1.0, 1.0, 1.0])) * 0.5;
-        Tensor::unsymmetric(&[1.0, 1.0, 1.0]) * (LAMBDA * (e.0[0][0] + e.0[1][1] + e.0[2][2]))
-            + e * (2.0 * MU)
-    }
-
-    /// The Cauchy stress of the law, by its symmetric values.
+    /// The Cauchy stress of the Saint Venant-Kirchhoff law, by its `m`
+    /// symmetric values: S = λ tr(E) I + 2μ E, σ = F·S·Fᵀ / J.
     fn cauchy(f: &[f64], m: usize) -> Vec<f64> {
-        let f = Tensor::unsymmetric(f);
+        let (f, identity) = (
+            Tensor::unsymmetric(f),
+            Tensor::unsymmetric(&[1.0, 1.0, 1.0]),
+        );
+        let e = (f.transpose() * f + identity * -1.0) * 0.5;
+        let s = identity * (LAMBDA * (e.0[0][0] + e.0[1][1] + e.0[2][2])) + e * (2.0 * MU);
         let (_, j) = f.inverse();
-        (f * pk2(f) * f.transpose() * (1.0 / j)).symmetric_values(m)
+        (f * s * f.transpose() * (1.0 / j)).symmetric_values(m)
     }
 
     /// The derivative of `function` at `x` by centred differences: `rows` ×
@@ -277,7 +266,7 @@ mod tests {
     #[test]
     fn stresses_go_back_and_forth() {
         for n in [9, 5] {
-            let (f, m) = (gradient(n), if n == 9 { 6 } else { 4 });
+            let (f, m) = (GRADIENT[..n].to_vec(), if n == 9 { 6 } else { 4 });
             let sigma = cauchy(&f, m);
             for measure in [
                 StressMeasure::SecondPiolaKirchhoff,
@@ -303,8 +292,8 @@ mod tests {
         for n in [9, 5] {
             let m = if n == 9 { 6 } else { 4 };
             let (f0, f1) = (
-                gradient(n),
-                gradient(n).iter().map(|v| v * 1.01).collect::<Vec<_>>(),
+                GRADIENT[..n].to_vec(),
+                GRADIENT[..n].iter().map(|v| v * 1.01).collect::<Vec<_>>(),
             );
             let expected = derivative(&f1, m, &|f| cauchy(f, m));
             let sigma = cauchy(&f1, m);
@@ -323,11 +312,12 @@ mod tests {
                                 + f64::from(u8::from(i == j)) * 2.0 * MU
                         })
                         .collect(),
-                    // dP/dF, P = F·S.
+                    // dP/dF, P = J·σ·F⁻ᵀ.
                     FiniteStrainTangentOperator::FirstPiolaKirchhoffByDeformationGradient => {
                         derivative(&f1, n, &|f| {
-                            let f = Tensor::unsymmetric(f);
-                            (f * pk2(f)).unsymmetric_values(n)
+                            let (inverse, j) = Tensor::unsymmetric(f).inverse();
+                            (Tensor::symmetric(&cauchy(f, m)) * j * inverse.transpose())
+                                .unsymmetric_values(n)
                         })
                     }
                     // dτ/dΔF, F = ΔF·F0.

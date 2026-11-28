@@ -579,11 +579,6 @@ impl Behaviour {
         // behaviour. The functions TFEL 5.1 generates end the process when
         // they meet a vector: the gradients, the thermodynamic forces, and
         // the variables of the blocks are checked first.
-        let in_block = |v: &&Variable| {
-            tangent_operator_blocks
-                .iter()
-                .any(|(of, with_respect_to)| *of == v.name || *with_respect_to == v.name)
-        };
         let vector = gradients
             .list
             .iter()
@@ -593,7 +588,11 @@ impl Behaviour {
                     .list
                     .iter()
                     .chain(&external_state_variables.list)
-                    .filter(in_block),
+                    .filter(|v| {
+                        tangent_operator_blocks.iter().any(|(of, with_respect_to)| {
+                            *of == v.name || *with_respect_to == v.name
+                        })
+                    }),
             )
             .find(|v| v.variable_type == VariableType::Vector);
         let rotations = match (symmetry, vector) {

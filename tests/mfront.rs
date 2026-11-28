@@ -695,10 +695,11 @@ fn material_properties_are_evaluated() {
 /// The deformation gradient at rest, in TFEL's order: XX YY ZZ XY YX XZ ZX YZ ZY.
 const IDENTITY: [f64; 9] = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
-/// Integrates the finite strain behaviour `name` in 3D from rest to the
-/// deformation gradient `f1`: the thermodynamic forces and the consistent
-/// tangent operator.
-fn finite(name: &str, settings: &Settings, f1: [f64; 9]) -> (Vec<f64>, Vec<f64>) {
+/// Integrates the finite strain behaviour `name` in 3D from rest to a
+/// uniaxial stretch `l` along x, the other directions held: the
+/// thermodynamic forces and the consistent tangent operator.
+fn finite(name: &str, settings: &Settings, l: f64) -> (Vec<f64>, Vec<f64>) {
+    let f1 = [l, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let behaviour = load(name, Hypothesis::Tridimensional, settings).unwrap();
     let d = behaviour.description();
     let material = [YOUNG, POISSON];
@@ -726,11 +727,6 @@ fn finite(name: &str, settings: &Settings, f1: [f64; 9]) -> (Vec<f64>, Vec<f64>)
     let tangent = Some((TangentOperator::ConsistentTangent, k.as_mut_slice()));
     behaviour.integrate(step, &s0, &mut s1, tangent).unwrap();
     (forces1, k)
-}
-
-/// A uniaxial stretch `l` along x, the other directions held.
-fn stretch(l: f64) -> [f64; 9] {
-    [l, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 }
 
 #[test]
@@ -825,7 +821,7 @@ fn saint_venant_kirchhoff_gives_the_three_stresses() {
     let l = 1.1;
     let exx = (l * l - 1.0) / 2.0;
     let (sxx, syy) = ((LAMBDA + 2.0 * MU) * exx, LAMBDA * exx);
-    let (sigma, _) = finite("SaintVenantKirchhoff", &Settings::default(), stretch(l));
+    let (sigma, _) = finite("SaintVenantKirchhoff", &Settings::default(), l);
     for (found, expected) in sigma.iter().zip([l * sxx, syy / l, syy / l, 0.0, 0.0, 0.0]) {
         assert_close(*found, expected);
     }
@@ -835,7 +831,7 @@ fn saint_venant_kirchhoff_gives_the_three_stresses() {
             FiniteStrainTangentOperator::SecondPiolaKirchhoffByGreenLagrange,
         ..Default::default()
     };
-    let (s, k) = finite("SaintVenantKirchhoff", &pk2, stretch(l));
+    let (s, k) = finite("SaintVenantKirchhoff", &pk2, l);
     for (found, expected) in s.iter().zip([sxx, syy, syy, 0.0, 0.0, 0.0]) {
         assert_close(*found, expected);
     }
@@ -847,7 +843,7 @@ fn saint_venant_kirchhoff_gives_the_three_stresses() {
         stress_measure: StressMeasure::FirstPiolaKirchhoff,
         ..Default::default()
     };
-    let (p, _) = finite("SaintVenantKirchhoff", &pk1, stretch(l));
+    let (p, _) = finite("SaintVenantKirchhoff", &pk1, l);
     assert_eq!(p.len(), 9);
     for (found, expected) in p
         .iter()
@@ -863,7 +859,7 @@ fn hencky_elasticity_follows_the_logarithmic_strain() {
     // and σ = τ / J with J = l.
     let l: f64 = 1.1;
     let h = l.ln();
-    let (sigma, _) = finite("HenckyElasticity", &Settings::default(), stretch(l));
+    let (sigma, _) = finite("HenckyElasticity", &Settings::default(), l);
     let expected = [(LAMBDA + 2.0 * MU) * h / l, LAMBDA * h / l, LAMBDA * h / l];
     for (found, expected) in sigma.iter().zip(expected) {
         assert_close(*found, expected);
@@ -883,7 +879,7 @@ fn finite_strain_behaviours_integrate_without_tangent_operator() {
     )
     .unwrap();
     let material = [YOUNG, POISSON];
-    let f1 = stretch(1.1);
+    let f1 = [1.1, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let (zero, mut s) = ([0.0; 6], [0.0; 6]);
     let s0 = InitialState {
         gradients: &IDENTITY,
