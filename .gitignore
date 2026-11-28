@@ -11,3 +11,4 @@ Cargo.lock
 rust-project.json
 .vscode/
 *.swp
+__pycache__/
