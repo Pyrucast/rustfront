@@ -7,33 +7,45 @@ independent reimplementation of a subset of MTest built on it.
 
 ## Layout
 
-- `src/`: the `rustfront` crate.
-  - `ffi.rs`: the C structures of the `generic` interface (TFEL 5.1 headers
-    `MFront/GenericBehaviour/State.h` and `BehaviourData.h`).
-  - `behaviour.rs`: `Behaviour::load` reads and checks the exported symbols
-    (`<behaviour>_<hypothesis>_<name>`, else `<behaviour>_<name>`);
+Two crates side by side; the root holds only the workspace (`Cargo.toml`: the
+shared version, dependencies and lints), the shared configuration
+(`clippy.toml`, `rustfmt.toml`) and the tooling of the repository.
+
+- `rustfront/`: the library.
+  - `src/ffi.rs`: the C structures of the `generic` interface (TFEL 5.1
+    headers `MFront/GenericBehaviour/State.h` and `BehaviourData.h`).
+  - `src/behaviour.rs`: `Behaviour::load` reads and checks the exported
+    symbols (`<behaviour>_<hypothesis>_<name>`, else `<behaviour>_<name>`);
     `Behaviour::integrate` checks every array length, then calls the behaviour.
-  - `material_property.rs`: `MaterialProperty::load` and `evaluate`, for the
-    material properties (`@DSL MaterialLaw`), whose C interface differs.
-  - `symbols.rs`: the private `Symbols` helper shared by both loaders: the
-    only place that looks symbols up, with typed reads, each `unsafe` block
-    justified once.
-  - `rotation.rs`: `Rotation`, `Frame` and `Rotated`, for the rotations of
-    orthotropic behaviours, which `Behaviour::rotate` calls (`_rotateArrayOf…`,
-    in place).
-  - `voigt.rs`: conversions between TFEL's storage of symmetric tensors
+  - `src/material_property.rs`: `MaterialProperty::load` and `evaluate`, for
+    the material properties (`@DSL MaterialLaw`), whose C interface differs.
+  - `src/symbols.rs`: the private `Symbols` helper shared by both loaders:
+    the only place that looks symbols up, with typed reads, each `unsafe`
+    block justified once.
+  - `src/rotation.rs`: `Rotation`, `Frame` and `Rotated`, for the rotations
+    of orthotropic behaviours, which `Behaviour::rotate` calls
+    (`_rotateArrayOf…`, in place).
+  - `src/voigt.rs`: conversions between TFEL's storage of symmetric tensors
     (`xx, yy, zz, √2·xy, √2·xz, √2·yz`) and Voigt notation.
+  - `examples/minimal.rs`: the minimal example, which `rustfront/README.md`
+    shows verbatim, with its output, and explains: change them together.
+  - `tests/behaviours/*.mfront`: test behaviours written for this repository,
+    also compiled by `scripts/try.sh` for the cases of `mtest-rs/cases`. Do
+    not copy TFEL's own test behaviours: their licence is not ours.
+  - `README.md`: the page of the crate on crates.io, for its users.
 - `mtest-rs/`: the command line tool; it follows MTest's default algorithm
   exactly (Lagrange multipliers, convergence criteria, sub-steps), but for
   two finite strain mistakes of MTest 5.1, where it follows TFEL's master
   branch (see `scripts/try.sh`). `finite_strain.rs` converts the stress
   measures and tangent operators to MTest's Cauchy stress and dσ/dF.
-- `tests/behaviours/*.mfront`: test behaviours written for this repository.
-  Do not copy TFEL's own test behaviours: their licence is not ours.
+- `README.md`: the page of the repository: the two crates, the comparison
+  with MTest, the release.
 - `scripts/`: `check.sh` (the checks of the CI), `try.sh` (mtest-rs against
   MTest), `compare.py`, `install-tfel.sh`, `tfel-suite.py` (mtest-rs against
   MTest on the tests of TFEL's generic interface, read from a checkout of the
   TFEL sources: nothing of TFEL is copied here).
+
+The licence files of each crate are links to those of the root.
 
 Both crates share one version, declared in the root `Cargo.toml`
 (`[workspace.package]` and the `rustfront` entry of `[workspace.dependencies]`).

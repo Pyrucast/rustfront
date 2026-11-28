@@ -1,7 +1,8 @@
 //! The smallest use of rustfront: load a behaviour, integrate it once at one
 //! material point, print what comes out.
 //!
-//! Compile the test behaviours first, then give the library to the example:
+//! Compile the test behaviours first, then give the library to the example,
+//! from the directory of the crate (`rustfront/` in the repository):
 //!
 //! ```text
 //! mfront --obuild --interface=generic tests/behaviours/Elasticity.mfront
@@ -29,28 +30,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?
     };
 
-    // The description tells what the behaviour expects, and in which order.
+    // The description tells what the behaviour expects: the variables of each
+    // array of the material point, in their order, and where they sit.
     let d = behaviour.description();
     println!("{} (TFEL {}, {})", d.name, d.tfel_version, d.hypothesis);
     for (kind, variables) in [
         ("gradient", &d.gradients),
+        ("thermodynamic force", &d.thermodynamic_forces),
         ("material property", &d.material_properties),
         ("internal state variable", &d.internal_state_variables),
         ("external state variable", &d.external_state_variables),
     ] {
         for v in &variables.list {
-            println!("  {kind:<24} {:<16} {} value(s)", v.name, v.size);
+            println!(
+                "  {kind:<24} {:<16} offset {}, {} value(s)",
+                v.name, v.offset, v.size
+            );
         }
     }
 
-    // The arrays of the material point belong to the caller. Symmetric
-    // tensors follow TFEL's convention: xx, yy, zz, √2·xy, √2·xz, √2·yz.
+    // The arrays of the material point belong to the caller, in the order of
+    // the description.
     let material = [200e9, 0.3]; // YoungModulus, PoissonRatio
     let temperature = [293.15];
     let isv0 = vec![0.0; d.internal_state_variables.size];
     let mut isv1 = isv0.clone();
+    // Symmetric tensors follow TFEL's convention: xx, yy, zz, √2·xy, √2·xz,
+    // √2·yz. The strain at the end of the step is written in Voigt notation,
+    // xx, yy, zz, yz, xz, xy, with an engineering shear γxy = 2·εxy.
     let strain0 = [0.0; 6];
-    let strain1 = [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let mut strain1 = [0.0; 6];
+    voigt::to_tfel(
+        &[1e-3, 0.0, 0.0, 0.0, 0.0, 1e-3],
+        Shear::Engineering,
+        &mut strain1,
+    );
     let stress0 = [0.0; 6];
     let mut stress1 = [0.0; 6];
     let mut tangent = vec![0.0; d.tangent_operator_size];
@@ -92,7 +106,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "stress (Voigt)          {}",
         stress.map(|s| format!("{s:.4e}")).join(" ")
     );
-    println!("von Mises stress        {:.4e}", isv1[0]);
+    let seq = d
+        .internal_state_variables
+        .list
+        .iter()
+        .find(|v| v.name == "VonMisesStress")
+        .ok_or("no VonMisesStress")?;
+    println!("von Mises stress        {:.4e}", isv1[seq.offset]);
     let mut stiffness = [0.0; 36];
     voigt::tangent_from_tfel(&tangent, Shear::Engineering, &mut stiffness);
     println!("tangent (Voigt, engineering shears)");

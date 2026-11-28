@@ -29,13 +29,13 @@ mkdir -p "$work"
 cd "$work"
 
 echo "== Compiling the test behaviours with mfront"
-if ! mfront --obuild --interface=generic "$root"/tests/behaviours/*.mfront > mfront.log 2>&1; then
+if ! mfront --obuild --interface=generic "$root"/rustfront/tests/behaviours/*.mfront > mfront.log 2>&1; then
     cat mfront.log
     exit 1
 fi
 
 echo "== The minimal example"
-cargo run --quiet --manifest-path "$root/Cargo.toml" --example minimal -- "$work/src/libBehaviour.so"
+cargo run --quiet --manifest-path "$root/Cargo.toml" -p rustfront --example minimal -- "$work/src/libBehaviour.so"
 
 echo "== Building mtest-rs"
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p mtest-rs
