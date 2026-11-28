@@ -367,6 +367,8 @@ pub fn parse(source: &str) -> Result<Test, String> {
             "@ImposedDrivingVariable",
             "@ImposedGradient",
             "@ImposedThermodynamicForce",
+            "@ImposedOpeningDisplacement",
+            "@ImposedCohesiveForce",
             "@RotationMatrix",
             "@Test",
             "@Evolution",
@@ -469,23 +471,27 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     test.external_state_variables.push((name, evolution));
                 }
             }
-            // With their older or more general names.
+            // With their older or more general names, and those of a cohesive
+            // zone model.
             "@ImposedStrain"
             | "@ImposedStress"
             | "@ImposedDeformationGradient"
             | "@ImposedDrivingVariable"
             | "@ImposedGradient"
-            | "@ImposedThermodynamicForce" => {
+            | "@ImposedThermodynamicForce"
+            | "@ImposedOpeningDisplacement"
+            | "@ImposedCohesiveForce" => {
                 let component = tokens.text()?;
                 let evolution = tokens.evolution(option.as_deref(), &evolutions)?;
-                // The gradient (strain or deformation gradient), or the
-                // stress (the Cauchy stress for a finite strain behaviour).
-                let imposed =
-                    if keyword == "@ImposedStress" || keyword == "@ImposedThermodynamicForce" {
+                // A gradient (the strain, the deformation gradient, …), or a
+                // thermodynamic force (the stress, the Cauchy stress for a
+                // finite strain behaviour, …).
+                let imposed = match keyword.as_str() {
+                    "@ImposedStress" | "@ImposedThermodynamicForce" | "@ImposedCohesiveForce" => {
                         Imposed::Stress
-                    } else {
-                        Imposed::Strain
-                    };
+                    }
+                    _ => Imposed::Strain,
+                };
                 test.imposed.push((imposed, component, evolution));
             }
             "@InternalStateVariable" => {
@@ -530,19 +536,22 @@ pub fn parse(source: &str) -> Result<Test, String> {
                 evolutions.push((name, Evolution::Number(value)));
             }
             // The state at the first time, `{v1, v2, …}`, with the older or
-            // more general names.
+            // more general names, and those of a cohesive zone model.
             "@Strain"
             | "@DeformationGradient"
             | "@Gradient"
+            | "@OpeningDisplacement"
             | "@Stress"
-            | "@ThermodynamicForce" => {
+            | "@ThermodynamicForce"
+            | "@CohesiveForce" => {
                 tokens.symbol('{')?;
                 let mut values = vec![tokens.value(&evolutions)?];
                 while tokens.next_if(&Token::Symbol(',')) {
                     values.push(tokens.value(&evolutions)?);
                 }
                 tokens.symbol('}')?;
-                let initial = if matches!(keyword.as_str(), "@Stress" | "@ThermodynamicForce") {
+                let forces = ["@Stress", "@ThermodynamicForce", "@CohesiveForce"];
+                let initial = if forces.contains(&keyword.as_str()) {
                     &mut test.initial_stress
                 } else {
                     &mut test.initial_gradients
@@ -729,8 +738,9 @@ pub fn parse(source: &str) -> Result<Test, String> {
             "@StrainEpsilon"
             | "@DeformationGradientEpsilon"
             | "@DrivingVariableEpsilon"
-            | "@GradientEpsilon" => test.strain_epsilon = tokens.number()?,
-            "@StressEpsilon" | "@ThermodynamicForceEpsilon" => {
+            | "@GradientEpsilon"
+            | "@OpeningDisplacementEpsilon" => test.strain_epsilon = tokens.number()?,
+            "@StressEpsilon" | "@ThermodynamicForceEpsilon" | "@CohesiveForceEpsilon" => {
                 test.stress_epsilon = tokens.number()?;
             }
             "@MaximumNumberOfIterations" => test.maximum_iterations = count(&mut tokens)?,

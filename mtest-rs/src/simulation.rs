@@ -94,11 +94,32 @@ pub fn run(
             components("S", VariableType::Stensor),
             ["deformation gradient", "Cauchy stress"],
         ),
+        // The normal component first, then the tangential ones, as MTest
+        // names them, in the hypotheses it supports.
         BehaviourType::CohesiveZoneModel => {
-            return Err(format!(
-                "`{}` is a cohesive zone model, which is not supported",
-                d.name
-            ))
+            let tangential: &[&str] = match test.hypothesis {
+                Hypothesis::Tridimensional => &["t1", "t2"],
+                Hypothesis::PlaneStrain
+                | Hypothesis::PlaneStress
+                | Hypothesis::GeneralisedPlaneStrain => &["t"],
+                _ => {
+                    return Err(format!(
+                        "`{}`: MTest supports no cohesive zone model in the {} hypothesis",
+                        d.name, test.hypothesis
+                    ))
+                }
+            };
+            let [gradients, forces] = ["U", "T"].map(|prefix| {
+                std::iter::once("n")
+                    .chain(tangential.iter().copied())
+                    .map(|suffix| format!("{prefix}{suffix}"))
+                    .collect()
+            });
+            (
+                gradients,
+                forces,
+                ["opening displacement", "cohesive force"],
+            )
         }
         BehaviourType::General => {
             let [gradients, forces] = [&d.gradients, &d.thermodynamic_forces].map(|variables| {

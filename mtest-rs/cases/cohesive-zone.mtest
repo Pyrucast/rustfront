@@ -1,0 +1,10 @@
+// The cohesive zone model of the tests: the normal opening is imposed, a
+// tangential force too, the other tangential opening is free, at zero force.
+@OutputFilePrecision 14;
+@Behaviour<generic> 'src/libBehaviour.so' 'CohesiveZone';
+@MaterialProperty<constant> 'NormalStiffness' 2e16;
+@MaterialProperty<constant> 'TangentialStiffness' 5e15;
+@ExternalStateVariable 'Temperature' 293.15;
+@ImposedOpeningDisplacement 'Un' {0:0, 1:1e-6, 2:-2e-7};
+@ImposedCohesiveForce 'Tt1' {0:0, 2:3e9};
+@Times {0, 1 in 4, 2 in 4};
