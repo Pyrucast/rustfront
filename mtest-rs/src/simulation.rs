@@ -46,34 +46,57 @@ pub fn run(
             d.name, test.hypothesis
         ));
     }
+    // A small strain behaviour loaded in 3D, used in the hypothesis of the
+    // test as MTest's wrapper does: its strain, its stress and its tangent
+    // operator are those of the hypothesis, the other components of the
+    // strain zero; each component of its internal state variables is one of
+    // its own, named after its component in 3D (`ElasticStrainXX`).
+    if test.tridimensional_wrapper
+        && (!small_strain
+            || test.rotation.is_some()
+            || matches!(
+                test.hypothesis,
+                Hypothesis::PlaneStress | Hypothesis::AxisymmetricalGeneralisedPlaneStress
+            ))
+    {
+        return Err(format!(
+            "`{}`: the behaviour wrapper takes a small strain behaviour, without rotation, \
+             in another hypothesis than plane stress, as MTest",
+            d.name
+        ));
+    }
     // The components of the gradients and of the thermodynamic forces, as
     // MTest names them: `EXX` and `SXX` for a small strain behaviour, `FXX`
     // and `SXX` for a finite strain one, and for a general behaviour the
     // name of each variable followed by the suffixes of its components, in
     // TFEL's order: `StrainXX`, `TemperatureGradientX`, `PorosityChange`.
-    // With the quantities they make, for the header of the results.
-    let (vector, symmetric, unsymmetric): (&[&str], &[&str], &[&str]) = match test.hypothesis {
-        Hypothesis::AxisymmetricalGeneralisedPlaneStrain
-        | Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
-            (&["R"], &["RR", "ZZ", "TT"], &["RR", "ZZ", "TT"])
-        }
-        Hypothesis::Axisymmetrical => (
-            &["R", "Z"],
-            &["RR", "ZZ", "TT", "RZ"],
-            &["RR", "ZZ", "TT", "RZ", "ZR"],
-        ),
-        Hypothesis::PlaneStress | Hypothesis::PlaneStrain | Hypothesis::GeneralisedPlaneStrain => (
-            &["X", "Y"],
-            &["XX", "YY", "ZZ", "XY"],
-            &["XX", "YY", "ZZ", "XY", "YX"],
-        ),
-        Hypothesis::Tridimensional => (
-            &["X", "Y", "Z"],
-            &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
-            &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
-        ),
-    };
-    let components = |name: &str, variable_type: VariableType| -> Vec<String> {
+    // With the quantities they make, for the header of the results. The
+    // variables of the behaviour have the components of the hypothesis it is
+    // loaded for, 3D for a wrapped one.
+    let components = |name: &str, variable_type: VariableType, hypothesis| -> Vec<String> {
+        let (vector, symmetric, unsymmetric): (&[&str], &[&str], &[&str]) = match hypothesis {
+            Hypothesis::AxisymmetricalGeneralisedPlaneStrain
+            | Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
+                (&["R"], &["RR", "ZZ", "TT"], &["RR", "ZZ", "TT"])
+            }
+            Hypothesis::Axisymmetrical => (
+                &["R", "Z"],
+                &["RR", "ZZ", "TT", "RZ"],
+                &["RR", "ZZ", "TT", "RZ", "ZR"],
+            ),
+            Hypothesis::PlaneStress
+            | Hypothesis::PlaneStrain
+            | Hypothesis::GeneralisedPlaneStrain => (
+                &["X", "Y"],
+                &["XX", "YY", "ZZ", "XY"],
+                &["XX", "YY", "ZZ", "XY", "YX"],
+            ),
+            Hypothesis::Tridimensional => (
+                &["X", "Y", "Z"],
+                &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
+                &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
+            ),
+        };
         let suffixes: &[&str] = match variable_type {
             VariableType::Scalar => &[""],
             VariableType::Vector => vector,
@@ -84,13 +107,13 @@ pub fn run(
     };
     let (gradients, forces, quantities) = match d.behaviour_type {
         BehaviourType::SmallStrain => (
-            components("E", VariableType::Stensor),
-            components("S", VariableType::Stensor),
+            components("E", VariableType::Stensor, test.hypothesis),
+            components("S", VariableType::Stensor, test.hypothesis),
             ["strain", "stress"],
         ),
         BehaviourType::FiniteStrain => (
-            components("F", VariableType::Tensor),
-            components("S", VariableType::Stensor),
+            components("F", VariableType::Tensor, test.hypothesis),
+            components("S", VariableType::Stensor, test.hypothesis),
             ["deformation gradient", "Cauchy stress"],
         ),
         // The normal component first, then the tangential ones, as MTest
@@ -125,7 +148,7 @@ pub fn run(
                 variables
                     .list
                     .iter()
-                    .flat_map(|v| components(&v.name, v.variable_type))
+                    .flat_map(|v| components(&v.name, v.variable_type, d.hypothesis))
                     .collect()
             });
             (gradients, forces, ["gradients", "thermodynamic forces"])
@@ -152,16 +175,32 @@ pub fn run(
             columns.push(format!("{}th component of the {quantity} ({name})", i + 1));
         }
     }
+    // The internal state variables, and where each starts and how many
+    // components it has, by name, as the test gives their initial values.
+    let mut internal = Vec::new();
     for v in &d.internal_state_variables.list {
-        if v.variable_type == VariableType::Scalar {
-            columns.push(v.name.clone());
-            continue;
+        let names = components(&v.name, v.variable_type, d.hypothesis);
+        if test.tridimensional_wrapper {
+            internal.extend(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(j, c)| (c.clone(), v.offset + j, 1)),
+            );
+        } else {
+            internal.push((v.name.clone(), v.offset, v.size));
         }
-        for (j, name) in components(&v.name, v.variable_type).iter().enumerate() {
-            columns.push(format!(
-                "{} component of internal variable '{}' ({name})",
-                ordinals[j], v.name
-            ));
+        for (j, name) in names.into_iter().enumerate() {
+            columns.push(
+                if test.tridimensional_wrapper || v.variable_type == VariableType::Scalar {
+                    name
+                } else {
+                    format!(
+                        "{} component of internal variable '{}' ({name})",
+                        ordinals[j], v.name
+                    )
+                },
+            );
         }
     }
     columns.extend(["stored energy".to_owned(), "dissipated energy".to_owned()]);
@@ -269,20 +308,17 @@ pub fn run(
     // The initial internal state variables: zero unless given.
     let mut isv0 = vec![0.0; d.internal_state_variables.size];
     for (name, given) in &test.internal_state_variables {
-        let v = d
-            .internal_state_variables
-            .list
+        let &(_, offset, size) = internal
             .iter()
-            .find(|v| v.name == *name)
+            .find(|(n, _, _)| n == name)
             .ok_or_else(|| format!("`{}` has no internal state variable `{name}`", d.name))?;
-        if given.len() != v.size {
+        if given.len() != size {
             return Err(format!(
-                "`{name}` has {} components, {} given",
-                v.size,
+                "`{name}` has {size} components, {} given",
                 given.len()
             ));
         }
-        isv0[v.offset..v.offset + v.size].copy_from_slice(given);
+        isv0[offset..offset + size].copy_from_slice(given);
     }
 
     // The constraints, in MTest's order: those of the file, then those the
@@ -515,8 +551,11 @@ pub fn run(
         let mut iterations = 0;
         let outcome = loop {
             iterations += 1;
-            // The strain the behaviour sees: without the thermal strain.
+            // The strain the behaviour sees: without the thermal strain, the
+            // other components of a wrapped behaviour zero.
             let (mut g0, mut g1) = (u0[..n].to_vec(), u1[..n].to_vec());
+            g0.resize(d.gradients.size, 0.0);
+            g1.resize(d.gradients.size, 0.0);
             for (g, e) in g0
                 .iter_mut()
                 .zip(&thermal0)
@@ -531,6 +570,7 @@ pub fn run(
             } else {
                 stress0.clone()
             };
+            sig0.resize(d.thermodynamic_forces.size, 0.0);
             // An orthotropic behaviour integrates in its material frame, as
             // in MTest: the gradients and the stress at the beginning of the
             // step are rotated to it, the stress and the tangent operator it
@@ -590,7 +630,8 @@ pub fn run(
             }
             // For finite strain, the Cauchy stress and its derivative with
             // respect to the deformation gradient, MTest's unknowns; else the
-            // blocks of the tangent operator at their place.
+            // blocks of the tangent operator at their place, those of a
+            // wrapped behaviour reduced to the components of the hypothesis.
             (stress1, k) = if finite_strain {
                 finite_strain::to_cauchy(
                     test.stress_measure,
@@ -603,12 +644,14 @@ pub fn run(
             } else {
                 let mut k = vec![0.0; m * n];
                 for &(start, row, rows, column, columns) in &blocks {
-                    for i in 0..rows {
-                        let block = &tangent[start + columns * i..start + columns * (i + 1)];
-                        k[n * (row + i) + column..n * (row + i) + column + columns]
+                    let kept = columns.min(n - column);
+                    for i in 0..rows.min(m - row) {
+                        let block = &tangent[start + columns * i..start + columns * i + kept];
+                        k[n * (row + i) + column..n * (row + i) + column + kept]
                             .copy_from_slice(block);
                     }
                 }
+                forces.truncate(m);
                 (forces, k)
             };
             // Nothing to solve, as for a point-wise model: MTest integrates

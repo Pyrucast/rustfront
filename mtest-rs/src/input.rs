@@ -62,6 +62,10 @@ pub struct Test {
     /// the identity as the behaviour.
     pub initial_gradients: Option<Vec<f64>>,
     pub initial_stress: Option<Vec<f64>>,
+    /// `@Behaviour<generic, SmallStrainTridimensionalBehaviourWrapper>`: a
+    /// small strain behaviour loaded in 3D, used in the hypothesis of the
+    /// test, its other components of the strain zero.
+    pub tridimensional_wrapper: bool,
     /// `@PredictionPolicy 'LinearPrediction'`: each step starts from the
     /// extrapolation of the previous one.
     pub linear_prediction: bool,
@@ -335,6 +339,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
         finite_strain_tangent_operator: FiniteStrainTangentOperator::CauchyByDeformationGradient,
         initial_gradients: None,
         initial_stress: None,
+        tridimensional_wrapper: false,
         linear_prediction: false,
         handle_thermal_expansion: true,
         reference_temperature: 293.15,
@@ -352,18 +357,27 @@ pub fn parse(source: &str) -> Result<Test, String> {
                 return Err(format!("line {line}: expected a keyword, found {token:?}"))
             }
         };
-        let option = if tokens.next_if(&Token::Symbol('<')) {
-            let option = match tokens.next()? {
-                (Token::Word(word), _) => word,
-                (token, line) => {
-                    return Err(format!("line {line}: expected an option, found {token:?}"))
+        // `<option>`, or for a behaviour `<interface, wrapper>`.
+        let mut options = Vec::new();
+        if tokens.next_if(&Token::Symbol('<')) {
+            loop {
+                match tokens.next()? {
+                    (Token::Word(word), _) => options.push(word),
+                    (token, line) => {
+                        return Err(format!("line {line}: expected an option, found {token:?}"))
+                    }
                 }
-            };
+                if !tokens.next_if(&Token::Symbol(',')) {
+                    break;
+                }
+            }
             tokens.symbol('>')?;
-            Some(option)
-        } else {
-            None
-        };
+        }
+        if options.len() > if keyword == "@Behaviour" { 2 } else { 1 } {
+            return Err(format!("line {line}: too many options for `{keyword}`"));
+        }
+        let mut options = options.into_iter();
+        let (option, wrapper) = (options.next(), options.next());
         let with_option = [
             "@Behaviour",
             "@Model",
@@ -411,6 +425,16 @@ pub fn parse(source: &str) -> Result<Test, String> {
                          (`@Behaviour<generic> 'library' 'behaviour';`)"
                     ));
                 }
+                test.tridimensional_wrapper = match wrapper.as_deref() {
+                    None => false,
+                    Some("SmallStrainTridimensionalBehaviourWrapper") => true,
+                    Some(other) => {
+                        return Err(format!(
+                            "line {line}: the behaviour wrapper `{other}` is not supported, only \
+                             `SmallStrainTridimensionalBehaviourWrapper`"
+                        ))
+                    }
+                };
                 test.library = tokens.text()?;
                 test.behaviour = tokens.text()?;
                 // `{stress_measure : PK1, tangent_operator : DS_DEGL}`, the
