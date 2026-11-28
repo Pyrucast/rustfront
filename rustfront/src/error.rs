@@ -53,11 +53,12 @@ pub enum Error {
         /// The version found.
         version: String,
     },
-    /// The behaviour is a cohesive zone model, not supported yet.
+    /// The behaviour is of a kind TFEL 5.1 does not know, from a later
+    /// version.
     UnsupportedBehaviourType {
         /// The behaviour.
         name: String,
-        /// The `_BehaviourType` symbol: 3 for a cohesive zone model.
+        /// The `_BehaviourType` symbol: 0 to 3 are known.
         code: u16,
     },
     /// [`crate::Settings`] chooses a stress measure or a tangent operator for
@@ -198,7 +199,7 @@ impl fmt::Display for Error {
             ),
             Error::UnsupportedBehaviourType { name, code } => write!(
                 f,
-                "`{name}` is a cohesive zone model (behaviour type {code}): not supported yet"
+                "`{name}` is of an unknown kind of behaviour (behaviour type {code})"
             ),
             Error::FiniteStrainSettings { name } => write!(
                 f,

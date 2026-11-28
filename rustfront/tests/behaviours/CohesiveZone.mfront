@@ -1,0 +1,34 @@
+@DSL DefaultCZM;
+@Behaviour CohesiveZone;
+@Author rustfront contributors;
+@Description {
+  A linear cohesive zone model, written for the tests of rustfront: the
+  cohesive force is proportional to the opening displacement, with a normal
+  and a tangential stiffness. The largest normal opening reached is stored
+  as a state variable.
+}
+
+// The hypotheses with a tangential component.
+@ModellingHypotheses {PlaneStrain, PlaneStress, GeneralisedPlaneStrain, Tridimensional};
+
+@MaterialProperty stress kn;
+kn.setGlossaryName("NormalStiffness");
+@MaterialProperty stress kt;
+kt.setGlossaryName("TangentialStiffness");
+
+@AuxiliaryStateVariable real un_max;
+un_max.setEntryName("MaximumNormalOpening");
+
+@ProvidesSymmetricTangentOperator;
+
+@Integrator {
+  t_n = kn * (u_n + du_n);
+  t_t = kt * (u_t + du_t);
+  un_max = max(un_max, u_n + du_n);
+  if (computeTangentOperator_) {
+    Dt_nn = kn;
+    Dt_nt = tvector<N - 1, real>(real(0));
+    Dt_tn = tvector<N - 1, real>(real(0));
+    Dt_tt = kt * tmatrix<N - 1, N - 1, real>::Id();
+  }
+}

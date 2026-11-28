@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use rustfront::{
-    Behaviour, Error, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis, InitialState,
-    MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotated, Rotation, Settings,
+    Behaviour, BehaviourType, Error, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis,
+    InitialState, MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotated, Rotation, Settings,
     StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
 };
 
@@ -161,6 +161,69 @@ fn elasticity_describes_itself() {
         [("Stress".to_owned(), "Strain".to_owned())]
     );
     assert_eq!(d.tangent_operator_size, 36);
+}
+
+#[test]
+fn behaviour_types_are_told_apart() {
+    for (name, expected) in [
+        ("Elasticity", BehaviourType::SmallStrain),
+        ("SaintVenantKirchhoff", BehaviourType::FiniteStrain),
+        ("OrthotropicHeatConduction", BehaviourType::General),
+        ("CohesiveZone", BehaviourType::CohesiveZoneModel),
+    ] {
+        let behaviour = load(name, Hypothesis::Tridimensional, &Settings::default()).unwrap();
+        assert_eq!(behaviour.description().behaviour_type, expected, "{name}");
+    }
+}
+
+#[test]
+fn cohesive_zone_models_are_integrated() {
+    let behaviour = load(
+        "CohesiveZone",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    let d = behaviour.description();
+    let variable = |v: &rustfront::Variables| {
+        let v = &v.list[0];
+        (v.name.clone(), v.variable_type, v.size)
+    };
+    assert_eq!(
+        variable(&d.gradients),
+        ("OpeningDisplacement".to_owned(), VariableType::Vector, 3)
+    );
+    assert_eq!(
+        variable(&d.thermodynamic_forces),
+        ("CohesiveForce".to_owned(), VariableType::Vector, 3)
+    );
+    assert_eq!(
+        d.tangent_operator_blocks,
+        [("CohesiveForce".to_owned(), "OpeningDisplacement".to_owned())]
+    );
+    assert_eq!(d.tangent_operator_size, 9);
+    // The normal component first, then the two tangential ones.
+    let (kn, kt) = (2e16, 5e15);
+    let opening = [1e-6, 2e-6, -3e-6];
+    let computed = integrate(&behaviour, &[kn, kt], 293.15, &opening, true).unwrap();
+    let expected = [kn * opening[0], kt * opening[1], kt * opening[2]];
+    for (found, expected) in computed.thermodynamic_forces.iter().zip(expected) {
+        assert_close(*found, expected);
+    }
+    let tangent = [kn, 0.0, 0.0, 0.0, kt, 0.0, 0.0, 0.0, kt];
+    for (found, expected) in computed.tangent.iter().zip(tangent) {
+        assert_close(*found, expected);
+    }
+    assert_close(computed.internal_state_variables[0], opening[0]);
+    // In two dimensions: one normal and one tangential component.
+    let plane = load(
+        "CohesiveZone",
+        Hypothesis::PlaneStrain,
+        &Settings::default(),
+    )
+    .unwrap();
+    assert_eq!(plane.description().gradients.size, 2);
+    assert_eq!(plane.description().tangent_operator_size, 4);
 }
 
 #[test]

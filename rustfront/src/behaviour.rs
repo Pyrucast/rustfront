@@ -60,6 +60,26 @@ pub enum Symmetry {
     Orthotropic,
 }
 
+/// The kind of behaviour, which fixes what its gradients and thermodynamic
+/// forces are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BehaviourType {
+    /// A general behaviour (`@DSL DefaultGenericBehaviour`, …): the gradients,
+    /// thermodynamic forces and tangent operator blocks it declares, whatever
+    /// their names; point-wise models included, without gradient.
+    General,
+    /// A small strain behaviour: the strain, `Strain`, and the stress,
+    /// `Stress`.
+    SmallStrain,
+    /// A finite strain behaviour: the deformation gradient,
+    /// `DeformationGradient`, and the stress measure of the [`Settings`].
+    FiniteStrain,
+    /// A cohesive zone model: the opening displacement, `OpeningDisplacement`,
+    /// and the cohesive force, `CohesiveForce`, two vectors whose first
+    /// component is normal to the interface, the others tangential.
+    CohesiveZoneModel,
+}
+
 /// The value of a parameter, of one of the three types MFront supports.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ParameterValue {
@@ -194,6 +214,8 @@ pub struct Description {
     pub hypothesis: Hypothesis,
     /// The TFEL version that generated the library.
     pub tfel_version: String,
+    /// The kind of behaviour.
+    pub behaviour_type: BehaviourType,
     /// The material symmetry.
     pub symmetry: Symmetry,
     /// The gradients: `Strain` for a small strain behaviour.
@@ -344,10 +366,11 @@ impl Behaviour {
     ///
     /// When the library cannot be opened, when a symbol is missing, and when
     /// the behaviour is not supported: interface other than `generic`, TFEL
-    /// older than 5.1.0, version of the interface other than 1, cohesive zone
-    /// model, hypothesis not provided, variable of an unsupported type, finite
-    /// strain settings for another behaviour. When a setting cannot be applied: unknown parameter,
-    /// value of another type, value refused by the behaviour.
+    /// older than 5.1.0, version of the interface other than 1, unknown kind
+    /// of behaviour, hypothesis not provided, variable of an unsupported type,
+    /// finite strain settings for another behaviour. When a setting cannot be
+    /// applied: unknown parameter, value of another type, value refused by the
+    /// behaviour.
     ///
     /// # Safety
     ///
@@ -380,8 +403,7 @@ impl Behaviour {
         };
         let dimension = hypothesis.space_dimension();
 
-        // Is this a behaviour this crate can call? Small strain behaviours (1),
-        // and general behaviours (0), point-wise models included.
+        // Is this a behaviour this crate can call?
         let tfel_version = symbols.check(1)?;
         let version = symbols.u16("api_version")?;
         if version != 1 {
@@ -390,17 +412,22 @@ impl Behaviour {
                 version,
             });
         }
-        let code = symbols.u16("BehaviourType")?;
-        if code > 2 {
-            return Err(Error::UnsupportedBehaviourType {
-                name: name.to_owned(),
-                code,
-            });
-        }
-        // A finite strain behaviour (2), its own or through a strain measure:
-        // the generic interface gives it the deformation gradient and the
-        // Cauchy stress.
-        let finite_strain = code == 2;
+        let behaviour_type = match symbols.u16("BehaviourType")? {
+            0 => BehaviourType::General,
+            1 => BehaviourType::SmallStrain,
+            2 => BehaviourType::FiniteStrain,
+            3 => BehaviourType::CohesiveZoneModel,
+            code => {
+                return Err(Error::UnsupportedBehaviourType {
+                    name: name.to_owned(),
+                    code,
+                })
+            }
+        };
+        // A finite strain behaviour, its own or through a strain measure: the
+        // generic interface gives it the deformation gradient and the Cauchy
+        // stress.
+        let finite_strain = behaviour_type == BehaviourType::FiniteStrain;
         if !finite_strain
             && (settings.stress_measure != StressMeasure::default()
                 || settings.finite_strain_tangent_operator
@@ -639,6 +666,7 @@ impl Behaviour {
                 name: name.to_owned(),
                 hypothesis,
                 tfel_version,
+                behaviour_type,
                 symmetry,
                 gradients,
                 thermodynamic_forces,
