@@ -1,0 +1,15 @@
+// Creep of the Norton test behaviour, solved with its elastic stiffness
+// instead of the consistent tangent operator, and MTest's Cast3M
+// acceleration algorithm from the third iteration, every second one.
+@OutputFilePrecision 14;
+@StiffnessMatrixType 'Elastic';
+@AccelerationAlgorithm 'Cast3M';
+@AccelerationAlgorithmParameter 'AccelerationTrigger' 3;
+@Behaviour<generic> 'src/libBehaviour.so' 'Norton';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'NortonCoefficient' 5e-69;
+@MaterialProperty<constant> 'NortonExponent' 8.2;
+@ExternalStateVariable 'Temperature' 293.15;
+@ImposedStrain 'EXX' {0:0, 1:1e-3, 100:1e-3};
+@Times {0, 1 in 5, 100 in 20};

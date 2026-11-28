@@ -80,6 +80,9 @@ be imposed, usually all six off-diagonal components to zero.
 | `@StrainEpsilon`, `@StressEpsilon` | `1e-12` and `1e-3` by default; also `@DeformationGradientEpsilon`, `@DrivingVariableEpsilon`, `@GradientEpsilon`, `@OpeningDisplacementEpsilon`, `@ThermodynamicForceEpsilon`, `@CohesiveForceEpsilon` |
 | `@MaximumNumberOfIterations`, `@MaximumNumberOfSubSteps` | `100` and `10` by default |
 | `@PredictionPolicy` | `'NoPrediction'` by default, or `'LinearPrediction'` |
+| `@StiffnessMatrixType` | the operator of the iterations: `'ConsistentTangentOperator'` by default, `'Elastic'`, `'SecantOperator'` or `'TangentOperator'` |
+| `@AccelerationAlgorithm`, `@UseCastemAccelerationAlgorithm` | `'Cast3M'` only, or `true`: MTest's Cast3M acceleration algorithm |
+| `@AccelerationAlgorithmParameter`, `@CastemAccelerationTrigger`, `@CastemAccelerationPeriod` | `'AccelerationTrigger'`, 4 by default, at least 3, and `'AccelerationPeriod'`, 2 by default |
 | `@HandleThermalExpansion` | `true` by default, or `false` (see the algorithm) |
 | `@Author`, `@Date`, `@Description` | ignored |
 | `@Test`, `@XMLOutputFile` | read and ignored: no check of the results, no XML report |
@@ -106,9 +109,9 @@ declared before it.
   converts that stress to the Cauchy one with the deformation gradient of the
   global frame instead of the material one.
 - No `@Test` (comparison with reference values), no JUnit report, no
-  acceleration algorithms, no pipe tests; the consistent tangent operator
-  only (no `@StiffnessMatrixType`), and no prediction policy but the linear
-  one: the others need the prediction operator of the behaviour.
+  acceleration algorithm but Cast3M's, no pipe tests, and no prediction
+  policy but the linear one: the others need the prediction operator of the
+  behaviour.
 
 ## Algorithm
 
@@ -120,7 +123,13 @@ The same as MTest's default one, so that both give the same results:
 - each step starts from the previous state, or with `@PredictionPolicy
   'LinearPrediction'` from its extrapolation along the last step that
   converged (all the unknowns, multipliers included), and is solved by
-  Newton iterations with the consistent tangent operator;
+  Newton iterations with the consistent tangent operator, or the operator
+  of `@StiffnessMatrixType`;
+- with the Cast3M acceleration algorithm, from the iteration of its trigger
+  then every period, the unknowns become the combination of the last three
+  (multipliers included) whose residuals, combined alike, are the closest to
+  zero: their projection on the plane of the differences of the residuals,
+  or on their line when these are almost aligned;
 - an iteration has converged, never the first one, when its correction of
   the strain and its residual are below `@StrainEpsilon` and
   `@StressEpsilon`, and every imposed strain and stress is met;

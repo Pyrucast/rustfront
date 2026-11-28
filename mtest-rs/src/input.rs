@@ -2,7 +2,7 @@
 
 use rustfront::{
     FiniteStrainTangentOperator, Hypothesis, OutOfBoundsPolicy, ParameterValue, Rotation,
-    StressMeasure,
+    StressMeasure, TangentOperator,
 };
 
 use crate::expression::Expression;
@@ -44,6 +44,12 @@ pub struct Test {
     pub stress_epsilon: f64,
     pub maximum_iterations: usize,
     pub maximum_sub_steps: usize,
+    /// `@StiffnessMatrixType`: the tangent operator of the iterations, the
+    /// consistent one by default.
+    pub stiffness: TangentOperator,
+    /// MTest's Cast3M acceleration algorithm, its trigger and its period:
+    /// `None` without acceleration.
+    pub acceleration: Option<(usize, usize)>,
     /// The material frame of an orthotropic behaviour: `None` when it is the
     /// global frame.
     pub rotation: Option<Rotation>,
@@ -322,6 +328,8 @@ pub fn parse(source: &str) -> Result<Test, String> {
         stress_epsilon: 1e-3,
         maximum_iterations: 100,
         maximum_sub_steps: 10,
+        stiffness: TangentOperator::ConsistentTangent,
+        acceleration: None,
         rotation: None,
         stress_measure: StressMeasure::Cauchy,
         finite_strain_tangent_operator: FiniteStrainTangentOperator::CauchyByDeformationGradient,
@@ -560,13 +568,77 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     return Err(format!("line {line}: the initial values are already given"));
                 }
             }
-            "@HandleThermalExpansion" => {
-                test.handle_thermal_expansion = match tokens.next()? {
+            "@HandleThermalExpansion" | "@UseCastemAccelerationAlgorithm" => {
+                let value = match tokens.next()? {
                     (Token::Word(w), _) if w == "true" => true,
                     (Token::Word(w), _) if w == "false" => false,
                     (token, line) => {
                         return Err(format!(
                             "line {line}: expected `true` or `false`, found {token:?}"
+                        ))
+                    }
+                };
+                if keyword == "@HandleThermalExpansion" {
+                    test.handle_thermal_expansion = value;
+                } else if value && test.acceleration.replace((4, 2)).is_some() {
+                    return Err(format!(
+                        "line {line}: the acceleration algorithm is already set"
+                    ));
+                }
+            }
+            // The default trigger and period of the Cast3M algorithm.
+            "@AccelerationAlgorithm" => {
+                let name = tokens.text()?;
+                if name != "Cast3M" {
+                    return Err(format!(
+                        "line {line}: the acceleration algorithm `{name}` is not supported, \
+                         only `Cast3M`"
+                    ));
+                }
+                if test.acceleration.replace((4, 2)).is_some() {
+                    return Err(format!(
+                        "line {line}: the acceleration algorithm is already set"
+                    ));
+                }
+            }
+            "@AccelerationAlgorithmParameter"
+            | "@CastemAccelerationTrigger"
+            | "@CastemAccelerationPeriod" => {
+                let parameter = match keyword.as_str() {
+                    "@CastemAccelerationTrigger" => "AccelerationTrigger".to_owned(),
+                    "@CastemAccelerationPeriod" => "AccelerationPeriod".to_owned(),
+                    _ => tokens.text()?,
+                };
+                let value = count(&mut tokens)?;
+                let Some((trigger, period)) = &mut test.acceleration else {
+                    return Err(format!("line {line}: no acceleration algorithm is set"));
+                };
+                match parameter.as_str() {
+                    "AccelerationTrigger" if value >= 3 => *trigger = value,
+                    "AccelerationTrigger" => {
+                        return Err(format!(
+                            "line {line}: the acceleration trigger is at least 3"
+                        ))
+                    }
+                    "AccelerationPeriod" => *period = value,
+                    other => {
+                        return Err(format!(
+                            "line {line}: `{other}` is not a parameter of the Cast3M \
+                             acceleration algorithm: AccelerationTrigger or AccelerationPeriod"
+                        ))
+                    }
+                }
+            }
+            "@StiffnessMatrixType" => {
+                test.stiffness = match tokens.text()?.as_str() {
+                    "Elastic" => TangentOperator::Elastic,
+                    "SecantOperator" => TangentOperator::Secant,
+                    "TangentOperator" => TangentOperator::Tangent,
+                    "ConsistentTangentOperator" => TangentOperator::ConsistentTangent,
+                    other => {
+                        return Err(format!(
+                            "line {line}: `{other}` is not a stiffness matrix type: Elastic, \
+                             SecantOperator, TangentOperator or ConsistentTangentOperator"
                         ))
                     }
                 };
@@ -824,7 +896,10 @@ mod tests {
              @UnsignedIntegerParameter 'iterMax' 20;\n\
              @IntegerParameter 'n' -3;\n\
              @OutOfBoundsPolicy 'Strict';\n\
-             @MaterialProperty<generic> 'ThermalExpansion' 'src/libGenericMaterialLaw.so' 'Alpha';\n"
+             @MaterialProperty<generic> 'ThermalExpansion' 'src/libGenericMaterialLaw.so' 'Alpha';\n\
+             @StiffnessMatrixType 'Elastic';\n\
+             @UseCastemAccelerationAlgorithm true;\n\
+             @CastemAccelerationPeriod 3;\n"
         );
         let test = parse(&source).unwrap();
         assert_eq!(test.hypothesis, Hypothesis::PlaneStrain);
@@ -853,6 +928,8 @@ mod tests {
             ]
         );
         assert_eq!(test.out_of_bounds_policy, Some(OutOfBoundsPolicy::Strict));
+        assert_eq!(test.stiffness, TangentOperator::Elastic);
+        assert_eq!(test.acceleration, Some((4, 3)));
         assert_eq!(
             test.material_property_laws,
             [(
@@ -861,6 +938,43 @@ mod tests {
                 "Alpha".to_owned()
             )]
         );
+    }
+
+    #[test]
+    fn acceleration_parameters_follow_the_algorithm() {
+        let source = format!(
+            "{HEADER}@Times {{0, 1}};\n\
+             @AccelerationAlgorithm 'Cast3M';\n\
+             @AccelerationAlgorithmParameter 'AccelerationTrigger' 5;\n"
+        );
+        let test = parse(&source).unwrap();
+        assert_eq!(test.acceleration, Some((5, 2)));
+        assert_eq!(test.stiffness, TangentOperator::ConsistentTangent);
+        for (keywords, message) in [
+            (
+                "@AccelerationAlgorithm 'Secant';",
+                "line 3: the acceleration algorithm `Secant` is not supported",
+            ),
+            (
+                "@CastemAccelerationTrigger 4;",
+                "line 3: no acceleration algorithm is set",
+            ),
+            (
+                "@AccelerationAlgorithm 'Cast3M';\n@CastemAccelerationTrigger 2;",
+                "line 4: the acceleration trigger is at least 3",
+            ),
+            (
+                "@AccelerationAlgorithm 'Cast3M';\n@UseCastemAccelerationAlgorithm true;",
+                "line 4: the acceleration algorithm is already set",
+            ),
+            (
+                "@StiffnessMatrixType 'Secant';",
+                "line 3: `Secant` is not a stiffness matrix type",
+            ),
+        ] {
+            let error = parse(&format!("{HEADER}@Times {{0, 1}};\n{keywords}\n")).unwrap_err();
+            assert!(error.contains(message), "{keywords}: {error}");
+        }
     }
 
     #[test]

@@ -4,8 +4,7 @@
 
 use rustfront::{
     Behaviour, BehaviourType, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis,
-    InitialState, MaterialProperty, Rotated, StressMeasure, Symmetry, TangentOperator, TimeStep,
-    VariableType,
+    InitialState, MaterialProperty, Rotated, StressMeasure, Symmetry, TimeStep, VariableType,
 };
 
 use crate::finite_strain;
@@ -474,6 +473,15 @@ pub fn run(
     // The unknowns at the beginning of the last step that converged, and its
     // length: none before the first one.
     let mut previous: Option<(Vec<f64>, f64)> = None;
+    // The last three unknowns and residuals of the iterations, oldest first,
+    // for the Cast3M acceleration algorithm; kept from one step to the next,
+    // as MTest does.
+    let mut accelerated = [
+        vec![0.0; unknowns],
+        vec![0.0; unknowns],
+        vec![0.0; unknowns],
+    ];
+    let mut residuals = accelerated.clone();
     loop {
         if advanced {
             let mut row = vec![t];
@@ -562,13 +570,13 @@ pub fn run(
                 internal_state_variables: &mut isv1,
                 external_state_variables: &external1,
             };
-            let consistent = Some((TangentOperator::ConsistentTangent, tangent.as_mut_slice()));
+            let operator = Some((test.stiffness, tangent.as_mut_slice()));
             // As MGIS by default: the behaviour may not propose a larger step.
             let step = TimeStep {
                 dt: target - t,
                 max_scaling_factor: 1.0,
             };
-            let integration = match behaviour.integrate(step, &s0, &mut s1, consistent) {
+            let integration = match behaviour.integrate(step, &s0, &mut s1, operator) {
                 Ok(integration) => integration,
                 Err(e) => break Err(e.to_string()),
             };
@@ -703,6 +711,46 @@ pub fn run(
                 break Err(format!(
                     "no convergence after {iterations} iterations (residual {largest:e})"
                 ));
+            }
+
+            // MTest's Cast3M acceleration algorithm, from its trigger, then
+            // every period: the unknowns become the combination of the last
+            // three whose residuals, linearly combined alike, are the
+            // closest to zero, projected on the plane of their differences,
+            // or on their line when they are almost aligned.
+            if let Some((trigger, period)) = test.acceleration {
+                accelerated.rotate_left(1);
+                accelerated[2].clone_from(&u1);
+                residuals.rotate_left(1);
+                residuals[2].clone_from(&residual);
+                if iterations >= trigger && (iterations - trigger) % period == 0 {
+                    let dot =
+                        |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+                    let [r0, r1, r2] = &residuals;
+                    let mut d0: Vec<f64> = r1.iter().zip(r0).map(|(a, b)| a - b).collect();
+                    let mut d1: Vec<f64> = r2.iter().zip(r0).map(|(a, b)| a - b).collect();
+                    let norm0 = dot(&d0, &d0).sqrt();
+                    if norm0 > 100.0 * test.stress_epsilon * f64::EPSILON {
+                        d0.iter_mut().for_each(|v| *v /= norm0);
+                        let along = dot(&d1, &d0);
+                        d1.iter_mut().zip(&d0).for_each(|(v, n)| *v -= along * n);
+                        let norm1 = dot(&d1, &d1).sqrt();
+                        // The weights of the last three unknowns.
+                        let weights = if norm1 > 0.1 * along.abs() {
+                            d1.iter_mut().for_each(|v| *v /= norm1);
+                            let c2 = -dot(r0, &d1) / norm1;
+                            let c1 = (-dot(r0, &d0) - along * c2) / norm0;
+                            [1.0 - c2 - c1, c1, c2]
+                        } else {
+                            let c0 = -dot(r0, &d0) / norm0;
+                            [1.0 - c0, c0, 0.0]
+                        };
+                        let [u_0, u_1, u_2] = &accelerated;
+                        for (i, u) in u1.iter_mut().enumerate() {
+                            *u = weights[0] * u_0[i] + weights[1] * u_1[i] + weights[2] * u_2[i];
+                        }
+                    }
+                }
             }
         };
         match outcome {

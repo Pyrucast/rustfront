@@ -155,6 +155,11 @@ def run(case, test, finite_strain, reference, will_fail):
     # which, with a loose criterion, stops it at another point.
     if finite_strain and finite_strain[0] != "CAUCHY" and "@RotationMatrix" in text:
         return "differ", "Piola-Kirchhoff stress of a rotated behaviour"
+    # Tens of iterations of an acceleration algorithm amplify the round-off,
+    # which MTest, compiled with -march=native, does not share: the same
+    # algorithm stops after another number of iterations.
+    if "AccelerationAlgorithm" in text:
+        return "differ", "round-off amplified by accelerated iterations"
     return "differ", "finite strain" if finite_strain else ""
 
 
