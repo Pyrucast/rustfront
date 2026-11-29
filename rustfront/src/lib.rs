@@ -57,9 +57,9 @@ mod symbols;
 pub mod voigt;
 
 pub use behaviour::{
-    Behaviour, BehaviourType, Description, FinalState, FiniteStrainTangentOperator, InitialState,
-    Integration, OutOfBoundsPolicy, Parameter, ParameterValue, Settings, StressMeasure, Symmetry,
-    TangentOperator, TimeStep, Variable, VariableType, Variables,
+    Behaviour, BehaviourType, Bounds, Description, FinalState, FiniteStrainTangentOperator,
+    InitialState, Integration, Kinematic, OutOfBoundsPolicy, Parameter, ParameterValue, Settings,
+    StressMeasure, Symmetry, TangentOperator, TimeStep, Variable, VariableType, Variables,
 };
 pub use error::Error;
 pub use hypothesis::Hypothesis;

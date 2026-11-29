@@ -62,6 +62,73 @@ impl Symbols<'_> {
             .collect())
     }
 
+    /// The `long double` symbol `suffix`, a bound, as the nearest `f64`:
+    /// `None` when the library has none. The format of a `long double` is
+    /// that of the platform: the 80 bits of the x87 extended precision on x86
+    /// (but with MSVC), IEEE's binary128 on 64-bit ARM (but Apple's and
+    /// Windows) and RISC-V, a `double` elsewhere.
+    pub(crate) fn long_double(&self, suffix: &str) -> Option<f64> {
+        #[cfg(all(
+            any(target_arch = "x86_64", target_arch = "x86"),
+            not(target_env = "msvc")
+        ))]
+        {
+            // SAFETY: MFront exports these symbols as `long double`, whose
+            // first 10 bytes hold the value.
+            let bytes = unsafe { *self.get::<*const [u8; 10]>(suffix).ok()? };
+            let mantissa = u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes"));
+            let exponent = i32::from(u16::from_le_bytes([bytes[8], bytes[9]]) & 0x7fff);
+            let sign = if bytes[9] & 0x80 == 0 { 1.0 } else { -1.0 };
+            // The integer bit is explicit: the value is the mantissa times 2
+            // to the exponent less its bias and the 63 bits of the fraction.
+            Some(match exponent {
+                0x7fff if mantissa << 1 == 0 => sign * f64::INFINITY,
+                0x7fff => f64::NAN,
+                _ => sign * mantissa as f64 * 2_f64.powi(exponent.max(1) - 16383 - 63),
+            })
+        }
+        #[cfg(any(
+            all(
+                target_arch = "aarch64",
+                not(target_vendor = "apple"),
+                not(target_os = "windows")
+            ),
+            target_arch = "riscv64"
+        ))]
+        {
+            // SAFETY: MFront exports these symbols as `long double`, 16
+            // bytes, little-endian on these platforms.
+            let bits = u128::from_le_bytes(unsafe { *self.get::<*const [u8; 16]>(suffix).ok()? });
+            let exponent = ((bits >> 112) & 0x7fff) as i32;
+            let fraction = bits & ((1 << 112) - 1);
+            let sign = if bits >> 127 == 0 { 1.0 } else { -1.0 };
+            // The integer bit is implicit, but for the subnormal numbers.
+            Some(match exponent {
+                0x7fff if fraction == 0 => sign * f64::INFINITY,
+                0x7fff => f64::NAN,
+                0 => sign * fraction as f64 * 2_f64.powi(1 - 16383 - 112),
+                _ => sign * (fraction | 1 << 112) as f64 * 2_f64.powi(exponent - 16383 - 112),
+            })
+        }
+        #[cfg(not(any(
+            all(
+                any(target_arch = "x86_64", target_arch = "x86"),
+                not(target_env = "msvc")
+            ),
+            all(
+                target_arch = "aarch64",
+                not(target_vendor = "apple"),
+                not(target_os = "windows")
+            ),
+            target_arch = "riscv64"
+        )))]
+        {
+            // SAFETY: MFront exports these symbols as `long double`, a
+            // `double` on these platforms.
+            Some(unsafe { *self.get::<*const f64>(suffix).ok()? })
+        }
+    }
+
     /// The `n` integers of the array `suffix`.
     pub(crate) fn ints(&self, suffix: &str, n: usize) -> Result<Vec<c_int>, Error> {
         // SAFETY: MFront exports these symbols as arrays of `n` `int`.

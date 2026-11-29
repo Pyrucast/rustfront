@@ -5,8 +5,8 @@
   Isotropic linear elasticity, written for the tests of rustfront.
   The von Mises stress is stored as an auxiliary state variable: being
   non-linear in the stress, it reveals the storage convention of the
-  shear components, which linear elasticity alone cannot. Its prediction
-  operator is the elastic stiffness.
+  shear components, which linear elasticity alone cannot. It computes
+  its stored energy, and its prediction operator is the elastic stiffness.
 }
 
 @MaterialProperty stress young;
@@ -18,6 +18,11 @@ nu.setGlossaryName("PoissonRatio");
 seq.setGlossaryName("VonMisesStress");
 
 @ProvidesSymmetricTangentOperator;
+
+// The stored energy, σ:ε/2 at the end of the step.
+@InternalEnergy {
+  Psi_s = (sig | eto) / 2;
+}
 
 // The elastic stiffness, whatever the operator asked, to predict a step.
 @PredictionOperator {

@@ -26,9 +26,19 @@ pub enum VariableType {
     Tensor,
 }
 
+/// The bounds of a variable, as MFront's `@Bounds` and `@PhysicalBounds`
+/// give them, both included: `None` for no bound on that side.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bounds {
+    /// The lower bound.
+    pub lower: Option<f64>,
+    /// The upper bound.
+    pub upper: Option<f64>,
+}
+
 /// A variable of the behaviour, and where its components sit in the array
 /// that holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Variable {
     /// The name, such as `ElasticStrain` or `Temperature`.
     pub name: String,
@@ -38,11 +48,17 @@ pub struct Variable {
     pub offset: usize,
     /// Number of components.
     pub size: usize,
+    /// The bounds the out of bounds policy enforces, those of the array for
+    /// an element of an array.
+    pub bounds: Bounds,
+    /// The physical bounds, always enforced: a temperature or a Young
+    /// modulus is positive, for instance with `@UnitSystem SI`.
+    pub physical_bounds: Bounds,
 }
 
 /// The variables stored one after the other in one array (gradients,
 /// material properties, internal state variables, …).
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Variables {
     /// The variables, in the order of the array.
     pub list: Vec<Variable>,
@@ -78,6 +94,23 @@ pub enum BehaviourType {
     /// and the cohesive force, `CohesiveForce`, two vectors whose first
     /// component is normal to the interface, the others tangential.
     CohesiveZoneModel,
+}
+
+/// The kinematic of a behaviour, as MFront declares it (`_BehaviourKinematic`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kinematic {
+    /// None in particular: a general behaviour, a point-wise model.
+    Undefined,
+    /// Small strain: the strain and the stress.
+    SmallStrain,
+    /// A cohesive zone model: the opening displacement and the cohesive
+    /// force.
+    CohesiveZone,
+    /// Finite strain: the deformation gradient and the Cauchy stress, as the
+    /// `generic` interface gives them.
+    FiniteStrainFCauchy,
+    /// Finite strain through a strain measure: a strain and its dual stress.
+    FiniteStrainEtoPk1,
 }
 
 /// The value of a parameter, of one of the three types MFront supports.
@@ -214,8 +247,33 @@ pub struct Description {
     pub hypothesis: Hypothesis,
     /// The TFEL version that generated the library.
     pub tfel_version: String,
+    /// The MFront file it was generated from, such as `Norton.mfront`.
+    pub source: String,
+    /// What the MFront file says of itself (`@Author`, `@Date`,
+    /// `@Description`), who validated it and the identifier of its build:
+    /// empty when it says nothing, as MFront exports them.
+    pub author: String,
+    /// See [`Description::author`].
+    pub date: String,
+    /// See [`Description::author`].
+    pub description: String,
+    /// See [`Description::author`].
+    pub validator: String,
+    /// See [`Description::author`].
+    pub build_id: String,
+    /// The unit system of `@UnitSystem`, such as `SI`: empty when there is
+    /// none.
+    pub unit_system: String,
     /// The kind of behaviour.
     pub behaviour_type: BehaviourType,
+    /// Its kinematic.
+    pub kinematic: Kinematic,
+    /// Whether the behaviour computes its stored energy (`@InternalEnergy`)
+    /// and its dissipated energy (`@DissipatedEnergy`) at the end of the
+    /// step; otherwise, they are left as the caller gives them.
+    pub computes_stored_energy: bool,
+    /// See [`Description::computes_stored_energy`].
+    pub computes_dissipated_energy: bool,
     /// The material symmetry.
     pub symmetry: Symmetry,
     /// The gradients: `Strain` for a small strain behaviour.
@@ -459,6 +517,14 @@ impl Behaviour {
                 supported,
             });
         }
+        let kinematic = match symbols.u16("BehaviourKinematic")? {
+            1 => Kinematic::SmallStrain,
+            2 => Kinematic::CohesiveZone,
+            3 => Kinematic::FiniteStrainFCauchy,
+            4 => Kinematic::FiniteStrainEtoPk1,
+            _ => Kinematic::Undefined,
+        };
+        let text = |suffix| symbols.strings(suffix, 1).map(|mut s| s.remove(0));
         let symmetry = match symbols.u16("SymmetryType")? {
             0 => Symmetry::Isotropic,
             _ => Symmetry::Orthotropic,
@@ -468,7 +534,7 @@ impl Behaviour {
         // elastic properties and thermal expansion coefficients of a behaviour
         // that computes these tensors itself, then the temperature, are not
         // listed by the library but expected first, as MGIS does.
-        let gradients = layout(symbols.variables("Gradients", true)?, dimension);
+        let gradients = layout(symbols.variables("Gradients", true)?, dimension, &symbols);
         // What the settings choose for a finite strain behaviour: the stress,
         // named as MGIS does, its code in `K[1]` and the suffix of its
         // rotation; the tangent operator block, its code in `K[2]` and the
@@ -529,7 +595,7 @@ impl Behaviour {
         } else {
             symbols.variables("ThermodynamicForces", true)?
         };
-        let thermodynamic_forces = layout(thermodynamic_forces, dimension);
+        let thermodynamic_forces = layout(thermodynamic_forces, dimension, &symbols);
         let mut material_properties = Vec::new();
         let mut scalars = |names: &[&str]| {
             material_properties.extend(names.iter().map(|n| (n.to_string(), VariableType::Scalar)));
@@ -558,23 +624,28 @@ impl Behaviour {
             }
         }
         material_properties.extend(symbols.variables("MaterialProperties", false)?);
-        let material_properties = layout(material_properties, dimension);
+        let material_properties = layout(material_properties, dimension, &symbols);
         let internal_state_variables = layout(
             symbols.variables("InternalStateVariables", true)?,
             dimension,
+            &symbols,
         );
         let mut external_state_variables = Vec::new();
         if symbols.u16("TemperatureRemovedFromExternalStateVariables")? == 1 {
             external_state_variables.push(("Temperature".to_owned(), VariableType::Scalar));
         }
         external_state_variables.extend(symbols.variables("ExternalStateVariables", true)?);
-        let external_state_variables = layout(external_state_variables, dimension);
+        let external_state_variables = layout(external_state_variables, dimension, &symbols);
 
         // The tangent operator: blocks (derivative of, with respect to). That
         // of a finite strain behaviour is the one the settings choose, named
         // as MGIS does; the others are listed as a flat array of names.
         let (tangent_operator_blocks, tangent_operator_size) = if finite_strain {
-            let block = layout(block.map(|(n, t)| (n.to_owned(), t)).to_vec(), dimension);
+            let block = layout(
+                block.map(|(n, t)| (n.to_owned(), t)).to_vec(),
+                dimension,
+                &symbols,
+            );
             let size = block.list[0].size * block.list[1].size;
             let [of, with_respect_to] = [0, 1].map(|i| block.list[i].name.clone());
             (vec![(of, with_respect_to)], size)
@@ -679,7 +750,17 @@ impl Behaviour {
                 name: name.to_owned(),
                 hypothesis,
                 tfel_version,
+                source: text("src")?,
+                author: text("author")?,
+                date: text("date")?,
+                description: text("description")?,
+                validator: text("validator")?,
+                build_id: text("build_id")?,
+                unit_system: text("unit_system")?,
                 behaviour_type,
+                kinematic,
+                computes_stored_energy: symbols.u16("ComputesInternalEnergy")? == 1,
+                computes_dissipated_energy: symbols.u16("ComputesDissipatedEnergy")? == 1,
                 symmetry,
                 gradients,
                 thermodynamic_forces,
@@ -1018,8 +1099,8 @@ impl Behaviour {
 }
 
 /// Lays the variables out one after the other in an array, with the sizes
-/// they have in a space of `dimension`.
-fn layout(list: Vec<(String, VariableType)>, dimension: usize) -> Variables {
+/// they have in a space of `dimension`, and the bounds the library gives.
+fn layout(list: Vec<(String, VariableType)>, dimension: usize, symbols: &Symbols) -> Variables {
     let mut offset = 0;
     let list = list
         .into_iter()
@@ -1033,11 +1114,26 @@ fn layout(list: Vec<(String, VariableType)>, dimension: usize) -> Variables {
                 (VariableType::Stensor, _) => 6,
                 (VariableType::Tensor, _) => 9,
             };
+            // `<variable>_LowerBound`, …, named after the array for an
+            // element of an array, `b` for `b[0]`.
+            let base = name.split_once('[').map_or(name.as_str(), |(base, _)| base);
+            let [lower, upper, physical_lower, physical_upper] = [
+                "LowerBound",
+                "UpperBound",
+                "LowerPhysicalBound",
+                "UpperPhysicalBound",
+            ]
+            .map(|bound| symbols.long_double(&format!("{base}_{bound}")));
             let variable = Variable {
-                name,
                 variable_type,
                 offset,
                 size,
+                bounds: Bounds { lower, upper },
+                physical_bounds: Bounds {
+                    lower: physical_lower,
+                    upper: physical_upper,
+                },
+                name,
             };
             offset += size;
             variable

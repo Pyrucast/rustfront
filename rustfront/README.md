@@ -253,7 +253,15 @@ parameters with their default values, and the layout of each array of a
 material point. An array is described by a `Variables`: `list`, its variables
 in order, and `size`, its length. Each `Variable` has a `name`, a
 `variable_type` (`Scalar`, `Vector`, `Stensor` or `Tensor`), the `offset` of
-its first component in the array and its `size`.
+its first component in the array and its `size`, and its `bounds` and
+`physical_bounds`, `Bounds { lower, upper }`, `None` where MFront gives none.
+
+The description also tells what the MFront file says of itself (`source`,
+`author`, `date`, `description`, `validator`, `build_id`), its `unit_system`
+(`SI` with `@UnitSystem SI`, which gives physical bounds to the temperature
+and the elastic properties), its `behaviour_type` (`General`, `SmallStrain`,
+`FiniteStrain`, `CohesiveZoneModel`) and its `kinematic`, and whether it
+computes its stored and dissipated energies.
 
 | Array                    | In `Description`                                   | Elasticity in 3D                  |
 |--------------------------|----------------------------------------------------|-----------------------------------|

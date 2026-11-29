@@ -7,9 +7,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use rustfront::{
-    Behaviour, BehaviourType, Error, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis,
-    InitialState, MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotated, Rotation, Settings,
-    StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
+    Behaviour, BehaviourType, Bounds, Error, FinalState, FiniteStrainTangentOperator, Frame,
+    Hypothesis, InitialState, Kinematic, MaterialProperty, OutOfBoundsPolicy, ParameterValue,
+    Rotated, Rotation, Settings, StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
 };
 
 const YOUNG: f64 = 200e9;
@@ -165,15 +165,96 @@ fn elasticity_describes_itself() {
 
 #[test]
 fn behaviour_types_are_told_apart() {
-    for (name, expected) in [
-        ("Elasticity", BehaviourType::SmallStrain),
-        ("SaintVenantKirchhoff", BehaviourType::FiniteStrain),
-        ("OrthotropicHeatConduction", BehaviourType::General),
-        ("CohesiveZone", BehaviourType::CohesiveZoneModel),
+    for (name, behaviour_type, kinematic) in [
+        (
+            "Elasticity",
+            BehaviourType::SmallStrain,
+            Kinematic::SmallStrain,
+        ),
+        (
+            "SaintVenantKirchhoff",
+            BehaviourType::FiniteStrain,
+            Kinematic::FiniteStrainFCauchy,
+        ),
+        (
+            "OrthotropicHeatConduction",
+            BehaviourType::General,
+            Kinematic::Undefined,
+        ),
+        (
+            "CohesiveZone",
+            BehaviourType::CohesiveZoneModel,
+            Kinematic::CohesiveZone,
+        ),
     ] {
         let behaviour = load(name, Hypothesis::Tridimensional, &Settings::default()).unwrap();
-        assert_eq!(behaviour.description().behaviour_type, expected, "{name}");
+        let d = behaviour.description();
+        assert_eq!(
+            (d.behaviour_type, d.kinematic),
+            (behaviour_type, kinematic),
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn descriptions_tell_what_the_mfront_files_say() {
+    let elasticity = load(
+        "Elasticity",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    let d = elasticity.description();
+    assert_eq!(
+        (d.source.as_str(), d.author.as_str(), d.unit_system.as_str()),
+        ("Elasticity.mfront", "rustfront contributors", "")
+    );
+    assert!(
+        d.description.starts_with("Isotropic linear elasticity"),
+        "{}",
+        d.description
+    );
+    assert_eq!(
+        (d.computes_stored_energy, d.computes_dissipated_energy),
+        (true, false)
+    );
+    // No bounds without a unit system.
+    let unbounded = &d.material_properties.list[0];
+    assert_eq!(
+        (unbounded.bounds, unbounded.physical_bounds),
+        (Bounds::default(), Bounds::default())
+    );
+
+    // The SI unit system gives physical bounds to the temperature and the
+    // elastic properties; the file, bounds to the temperature.
+    let parameters = load(
+        "Parameters",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    let d = parameters.description();
+    assert_eq!(d.unit_system, "SI");
+    // MFront spaces the tokens of the date.
+    assert_eq!(d.date, "29 / 11 / 2026");
+    let bounds = |variables: &rustfront::Variables, name: &str| {
+        let v = variables.list.iter().find(|v| v.name == name).unwrap();
+        (v.bounds, v.physical_bounds)
+    };
+    let both = |lower, upper| Bounds { lower, upper };
+    assert_eq!(
+        bounds(&d.external_state_variables, "Temperature"),
+        (both(Some(200.0), Some(400.0)), both(Some(0.0), None))
+    );
+    assert_eq!(
+        bounds(&d.material_properties, "YoungModulus"),
+        (Bounds::default(), both(Some(0.0), None))
+    );
+    assert_eq!(
+        bounds(&d.material_properties, "PoissonRatio"),
+        (Bounds::default(), both(Some(-1.0), Some(0.5)))
+    );
 }
 
 #[test]
