@@ -54,24 +54,29 @@ behaviours of TFEL's generic interface from a checkout of the TFEL sources
 MTest and with mtest-rs, and reports which ones agree, and why mtest-rs fails
 on the others. Everything it writes goes to `target/tfel-suite`.
 
-With TFEL 5.1.0, `rustfront` loads 153 of the 154 behaviours, all but a
-cohesive zone model. The 230 tests make 1209 cases, each finite strain test
-being run with the 12 combinations of a stress measure and a tangent
-operator:
+With TFEL 5.1.0, `rustfront` loads the 154 behaviours. The 230 tests make
+1209 cases, each finite strain test being run with the 12 combinations of a
+stress measure and a tangent operator, and mtest-rs runs all of them:
 
-| Outcome                                                    | Cases |
-|------------------------------------------------------------|------:|
-| mtest-rs and MTest agree to 1e-12                          |  1054 |
-| agree to 1e-9: round-off amplified by a numerical Jacobian |    42 |
-| both fail, as the test expects                             |    10 |
-| differ: the two finite strain mistakes of MTest 5.1        |    88 |
-| mtest-rs fails: what it does not handle yet (below)        |    14 |
-| MTest crashes                                              |     1 |
+| Outcome                                                                       | Cases |
+|-------------------------------------------------------------------------------|------:|
+| mtest-rs and MTest agree to 1e-12                                             |  1065 |
+| agree to 1e-9: round-off amplified by a numerical Jacobian or by acceleration |    43 |
+| agree to 1e-12, but for zeros of round-off: free stresses of a test in MPa    |     1 |
+| both fail, as the test expects                                                |    10 |
+| differ: the two finite strain mistakes of MTest 5.1                           |    88 |
+| differ: round-off amplified by 37 to 45 accelerated iterations per step       |     1 |
+| MTest crashes                                                                 |     1 |
 
-The 14 cases mtest-rs does not handle yet use MTest options
-(`@StiffnessMatrixType`, `@AccelerationAlgorithm`, a behaviour wrapper, long
-component names), non-mechanical general behaviours, a cohesive zone model,
-the prediction operator, or unicode operators in a formula.
+MTest is compiled with `-march=native`, so its products may be fused:
+mtest-rs, which follows its algorithm, cannot follow its round-off bit for
+bit. Where a numerical Jacobian or tens of iterations of an acceleration
+algorithm amplify it, the results agree to 1e-9 only; in orthotropiccreep,
+the accelerated iterations of both agree to six digits for twenty
+iterations, then part, and stop after another number of iterations, as
+reversing the order of a single sum in mtest-rs does. In ThermoElasticity,
+whose stresses are in MPa, the free stresses are zeros of round-off, 4.5e-13
+in both, not on the same components.
 
 ## Releasing
 

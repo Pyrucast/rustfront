@@ -1,0 +1,17 @@
+// Creep of the Norton test behaviour, loaded in 3D and used in plane strain
+// through MTest's wrapper: the strain, the stress and the tangent operator
+// are those of plane strain, EZZ zero, and each component of the internal
+// state variables is one of its own, named after its component in 3D.
+@OutputFilePrecision 14;
+@ModellingHypothesis 'PlaneStrain';
+@Behaviour<generic, SmallStrainTridimensionalBehaviourWrapper> 'src/libBehaviour.so' 'Norton';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'NortonCoefficient' 5e-69;
+@MaterialProperty<constant> 'NortonExponent' 8.2;
+@ExternalStateVariable 'Temperature' 293.15;
+@InternalStateVariable 'EquivalentViscoplasticStrain' 0;
+@InternalStateVariable 'ElasticStrainXZ' 0;
+@ImposedStress 'SXX' {0:0, 1:60e6};
+@ImposedStress 'SXY' {0:0, 1:20e6};
+@Times {0, 1 in 5, 100 in 20};
