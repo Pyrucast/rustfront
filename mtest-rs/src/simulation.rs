@@ -3,8 +3,9 @@
 //! stresses of the free components reach the imposed ones (zero by default).
 
 use rustfront::{
-    Behaviour, BehaviourType, FinalState, FiniteStrainTangentOperator, Frame, Hypothesis,
-    InitialState, MaterialProperty, Rotated, StressMeasure, Symmetry, TimeStep, VariableType,
+    Behaviour, BehaviourData, BehaviourType, FinalState, FiniteStrainTangentOperator, Frame,
+    Hypothesis, InitialState, IntegrationOptions, IntegrationType, MaterialProperty, Rotated,
+    StressMeasure, Symmetry, VariableType,
 };
 
 use crate::finite_strain;
@@ -499,7 +500,7 @@ pub fn run(
         start += size(of) * size(with_respect_to);
     }
     let (mut stored_energy, mut dissipated_energy) = (0.0, 0.0);
-    let mut k = vec![0.0; m * n];
+    let mut k: Vec<f64>;
     // MTest scales the multipliers by the largest term of the first tangent
     // operator it assembles, and keeps that factor for the whole test.
     let mut normalisation: Option<f64> = None;
@@ -608,36 +609,52 @@ pub fn run(
                     })
                     .map_err(|e| e.to_string())?;
             }
-            let s0 = InitialState {
-                gradients: &g0,
-                thermodynamic_forces: &sig0,
-                material_properties: &material0,
-                internal_state_variables: &isv0,
-                external_state_variables: &external0,
-                stored_energy,
-                dissipated_energy,
-            };
             let mut forces = vec![0.0; d.thermodynamic_forces.size];
             let mut tangent = vec![0.0; d.tangent_operator_size];
-            let mut s1 = FinalState {
-                gradients: &g1,
-                thermodynamic_forces: &mut forces,
-                material_properties: &material1,
-                internal_state_variables: &mut isv1,
-                external_state_variables: &external1,
-            };
-            let operator = Some((predicting.unwrap_or(test.stiffness), tangent.as_mut_slice()));
             // As MGIS by default: the behaviour may not propose a larger step.
-            let step = TimeStep {
+            // A behaviour that does not compute the energies leaves them as
+            // they were at the beginning of the step.
+            let mut data = BehaviourData {
                 dt: if predicting.is_some() {
                     1.0
                 } else {
                     target - t
                 },
-                max_scaling_factor: 1.0,
+                rdt: 1.0,
+                k: &mut tangent,
+                speed_of_sound: 0.0,
+                s0: InitialState {
+                    gradients: &g0,
+                    thermodynamic_forces: &sig0,
+                    material_properties: &material0,
+                    internal_state_variables: &isv0,
+                    stored_energy,
+                    dissipated_energy,
+                    external_state_variables: &external0,
+                    ..Default::default()
+                },
+                s1: FinalState {
+                    gradients: &g1,
+                    thermodynamic_forces: &mut forces,
+                    material_properties: &material1,
+                    internal_state_variables: &mut isv1,
+                    stored_energy,
+                    dissipated_energy,
+                    external_state_variables: &external1,
+                    ..Default::default()
+                },
             };
-            let integration = match behaviour.integrate(step, &s0, &mut s1, operator) {
-                Ok(integration) => integration,
+            // A point-wise model, without gradients, computes no operator.
+            let options = IntegrationOptions {
+                integration_type: if unknowns == 0 {
+                    IntegrationType::IntegrationNoTangentOperator
+                } else {
+                    predicting.unwrap_or(test.stiffness)
+                },
+                compute_speed_of_sound: false,
+            };
+            let energies = match behaviour.integrate(&mut data, options) {
+                Ok(_) => (data.s1.stored_energy, data.s1.dissipated_energy),
                 // As MTest, without prediction when the behaviour has none.
                 Err(_) if predicting.is_some() => {
                     predicting = None;
@@ -682,7 +699,7 @@ pub fn run(
             // Nothing to solve, as for a point-wise model: MTest integrates
             // once, without Newton iterations.
             if unknowns == 0 {
-                break Ok(integration);
+                break Ok(energies);
             }
             // The prediction solves with the stress at the beginning of the
             // step, minus, for a small strain behaviour, the increment of
@@ -786,7 +803,7 @@ pub fn run(
                     }
                 });
             if converged {
-                break Ok(integration);
+                break Ok(energies);
             }
             if iterations == test.maximum_iterations
                 || !correction.is_finite()
@@ -838,7 +855,7 @@ pub fn run(
             }
         };
         match outcome {
-            Ok(integration) => {
+            Ok(energies) => {
                 advanced = true;
                 if unknowns == 0 {
                     println!("from {t} to {target}: integrated");
@@ -847,8 +864,7 @@ pub fn run(
                 }
                 previous = Some((u0, target - t));
                 (u0, stress0, isv0) = (u1, stress1, isv1);
-                (stored_energy, dissipated_energy) =
-                    (integration.stored_energy, integration.dissipated_energy);
+                (stored_energy, dissipated_energy) = energies;
                 t = target;
                 if end - t <= 1e-12 * end.abs().max(1.0) {
                     t = end;

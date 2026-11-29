@@ -6,7 +6,8 @@
   The von Mises stress is stored as an auxiliary state variable: being
   non-linear in the stress, it reveals the storage convention of the
   shear components, which linear elasticity alone cannot. It computes
-  its stored energy, and its prediction operator is the elastic stiffness.
+  its stored energy and the speed of sound, and its prediction operator is
+  the elastic stiffness.
 }
 
 @MaterialProperty stress young;
@@ -19,9 +20,18 @@ seq.setGlossaryName("VonMisesStress");
 
 @ProvidesSymmetricTangentOperator;
 
-// The stored energy, σ:ε/2 at the end of the step.
+// The stored energy, σ:ε/2 at the end of the step: eto is still the strain
+// at its beginning.
 @InternalEnergy {
-  Psi_s = (sig | eto) / 2;
+  Psi_s = (sig | (eto + deto)) / 2;
+}
+
+// The speed of the compression waves, from the mass density in the
+// reference configuration.
+@SpeedOfSound {
+  const auto lambda = young * nu / ((1 + nu) * (1 - 2 * nu));
+  const auto mu = young / (2 * (1 + nu));
+  v_sound = sqrt((lambda + 2 * mu) / rho_m0);
 }
 
 // The elastic stiffness, whatever the operator asked, to predict a step.

@@ -9,9 +9,13 @@
 //! material point. It talks to the library directly, in pure Rust: no [MGIS],
 //! no C or C++ build dependency.
 //!
-//! The arrays of a material point are **borrowed** from the caller, who can
-//! keep the values of all its points in contiguous storage: see
-//! [`InitialState`] and [`FinalState`]. Symmetric tensors are stored in
+//! The data of an integration follow MGIS's layout, that of the function
+//! MFront generates: a [`BehaviourData`], as MGIS's `BehaviourDataView`, holds
+//! the time step, the tangent operator and the two states, [`InitialState`]
+//! and [`FinalState`], and [`Behaviour::integrate`] computes what the
+//! [`IntegrationOptions`] ask. The arrays of a material point are
+//! **borrowed** from the caller, who can keep the values of all its points in
+//! contiguous storage. Symmetric tensors are stored in
 //! TFEL's convention: `xx`, `yy`, `zz`, `√2·xy`, `√2·xz`, `√2·yz`; the
 //! [`voigt`] module converts them, and the tangent operator, to and from the
 //! standard Voigt notation.
@@ -57,9 +61,10 @@ mod symbols;
 pub mod voigt;
 
 pub use behaviour::{
-    Behaviour, BehaviourType, Bounds, Description, FinalState, FiniteStrainTangentOperator,
-    InitialState, Integration, Kinematic, OutOfBoundsPolicy, Parameter, ParameterValue, Settings,
-    StressMeasure, Symmetry, TangentOperator, TimeStep, Variable, VariableType, Variables,
+    Behaviour, BehaviourData, BehaviourType, Bounds, Description, FinalState,
+    FiniteStrainTangentOperator, InitialState, IntegrationOptions, IntegrationType, Kinematic,
+    OutOfBoundsPolicy, Parameter, ParameterValue, Settings, Status, StressMeasure, Symmetry,
+    Variable, VariableType, Variables,
 };
 pub use error::Error;
 pub use hypothesis::Hypothesis;

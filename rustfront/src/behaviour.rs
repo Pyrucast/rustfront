@@ -227,16 +227,6 @@ pub struct Settings<'a> {
     pub finite_strain_tangent_operator: FiniteStrainTangentOperator,
 }
 
-/// The time step of an integration.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TimeStep {
-    /// The time increment.
-    pub dt: f64,
-    /// The largest factor by which the behaviour may propose to scale the
-    /// time step: 1 forbids proposing a larger one.
-    pub max_scaling_factor: f64,
-}
-
 /// What the behaviour declares about itself, read from the library by
 /// [`Behaviour::load`].
 #[derive(Clone, Debug, PartialEq)]
@@ -300,34 +290,67 @@ pub struct Description {
     pub parameters: Vec<Parameter>,
 }
 
-/// The tangent operator the behaviour is asked to compute.
+/// What an integration computes, as MGIS's `IntegrationType`, the code the
+/// behaviour reads in `K[0]`.
 ///
-/// The first four come with the integration. The prediction operators come
-/// alone, as in MGIS: the behaviour computes one from the state at the
-/// beginning of the step, the gradients and external state variables at its
-/// end, and integrates nothing; the thermodynamic forces, the internal state
-/// variables and the energies at the end are left unchanged. Not every
-/// behaviour provides them: [`Error::IntegrationFailed`] otherwise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TangentOperator {
-    /// The elastic operator.
-    Elastic,
-    /// The secant operator.
-    Secant,
-    /// The tangent operator.
-    Tangent,
-    /// The consistent tangent operator, the one a Newton-Raphson algorithm
-    /// needs.
-    ConsistentTangent,
-    /// The elastic prediction operator, without integration.
-    PredictionElastic,
-    /// The secant prediction operator, without integration.
-    PredictionSecant,
-    /// The tangent prediction operator, without integration.
-    PredictionTangent,
+/// The prediction operators come alone: the behaviour computes one from the
+/// state at the beginning of the step and the gradients and external state
+/// variables at its end, and integrates nothing; the thermodynamic forces,
+/// the internal state variables and the energies at the end are left as
+/// they were. Not every behaviour provides them, nor every operator:
+/// [`Error::IntegrationFailed`] otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the names of MGIS's IntegrationType, which all end with Operator"
+)]
+pub enum IntegrationType {
+    /// The tangent prediction operator, alone: `-3`.
+    PredictionTangentOperator,
+    /// The secant prediction operator, alone: `-2`.
+    PredictionSecantOperator,
+    /// The elastic prediction operator, alone: `-1`.
+    PredictionElasticOperator,
+    /// The integration, without operator: `0`.
+    IntegrationNoTangentOperator,
+    /// The integration and the elastic operator: `1`.
+    IntegrationElasticOperator,
+    /// The integration and the secant operator: `2`.
+    IntegrationSecantOperator,
+    /// The integration and the tangent operator: `3`.
+    IntegrationTangentOperator,
+    /// The integration and the consistent tangent operator, the one a
+    /// Newton-Raphson algorithm needs: `4`.
+    #[default]
+    IntegrationConsistentTangentOperator,
 }
 
-/// The state at the beginning of the time step, borrowed from the caller.
+/// The options of an integration, as MGIS's `BehaviourIntegrationOptions`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IntegrationOptions {
+    /// What is computed: the integration and the consistent tangent operator
+    /// by default.
+    pub integration_type: IntegrationType,
+    /// Whether the behaviour also computes the speed of sound, into
+    /// [`BehaviourData::speed_of_sound`], from the mass density at the end of
+    /// the step, or at its beginning for a prediction operator: 100 more in
+    /// `K[0]`. It is zero for a behaviour without `@SpeedOfSound`.
+    pub compute_speed_of_sound: bool,
+}
+
+/// How a successful integration went, as the value MGIS's `integrate`
+/// returns, its failure being an [`Error::IntegrationFailed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// The results are reliable: `1`.
+    Reliable,
+    /// The results are accepted, but the behaviour proposes a smaller time
+    /// step, [`BehaviourData::rdt`] being below 0.99: `0`.
+    Unreliable,
+}
+
+/// The state at the beginning of the time step, borrowed from the caller, as
+/// MGIS's `InitialStateView`.
 ///
 /// Every array must have the length the [`Description`] gives.
 #[derive(Clone, Copy, Debug, Default)]
@@ -336,22 +359,26 @@ pub struct InitialState<'a> {
     pub gradients: &'a [f64],
     /// The thermodynamic forces.
     pub thermodynamic_forces: &'a [f64],
+    /// The mass density in the reference configuration, for the speed of
+    /// sound of a prediction operator.
+    pub mass_density: f64,
     /// The material properties.
     pub material_properties: &'a [f64],
     /// The internal state variables.
     pub internal_state_variables: &'a [f64],
-    /// The external state variables, temperature first.
-    pub external_state_variables: &'a [f64],
     /// The stored energy, for behaviours that compute it.
     pub stored_energy: f64,
     /// The dissipated energy, for behaviours that compute it.
     pub dissipated_energy: f64,
+    /// The external state variables, temperature first.
+    pub external_state_variables: &'a [f64],
 }
 
-/// The state at the end of the time step, borrowed from the caller: the
-/// caller gives the gradients, material properties and external state
-/// variables, the behaviour writes the thermodynamic forces and internal state
-/// variables.
+/// The state at the end of the time step, borrowed from the caller, as
+/// MGIS's `StateView`: the caller gives the gradients, the mass density, the
+/// material properties and the external state variables, the behaviour
+/// writes the thermodynamic forces, the internal state variables and the
+/// energies it computes ([`Description::computes_stored_energy`]).
 ///
 /// Every array must have the length the [`Description`] gives.
 #[derive(Debug, Default)]
@@ -360,27 +387,44 @@ pub struct FinalState<'a> {
     pub gradients: &'a [f64],
     /// The thermodynamic forces, written by the behaviour.
     pub thermodynamic_forces: &'a mut [f64],
+    /// The mass density in the reference configuration, for the speed of
+    /// sound.
+    pub mass_density: f64,
     /// The material properties.
     pub material_properties: &'a [f64],
     /// The internal state variables, written by the behaviour.
     pub internal_state_variables: &'a mut [f64],
+    /// The stored energy, written by a behaviour that computes it.
+    pub stored_energy: f64,
+    /// The dissipated energy, written by a behaviour that computes it.
+    pub dissipated_energy: f64,
     /// The external state variables, temperature first.
     pub external_state_variables: &'a [f64],
 }
 
-/// The outcome of a successful integration.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Integration {
-    /// The factor by which the behaviour proposes to scale the time step, at
-    /// most [`TimeStep::max_scaling_factor`]. Below 1, the step is accepted
-    /// but the behaviour advises a smaller one.
-    pub time_step_scaling_factor: f64,
-    /// The stored energy at the end of the step: the initial one when the
-    /// behaviour does not compute it.
-    pub stored_energy: f64,
-    /// The dissipated energy at the end of the step: the initial one when the
-    /// behaviour does not compute it.
-    pub dissipated_energy: f64,
+/// The data of an integration at one material point, borrowed from the
+/// caller, as MGIS's `BehaviourDataView`: [`Behaviour::integrate`] reads
+/// them and writes the results in place.
+#[derive(Debug)]
+pub struct BehaviourData<'a> {
+    /// The time increment.
+    pub dt: f64,
+    /// Given, the largest factor by which the behaviour may propose to scale
+    /// the time step (1 forbids a larger one); written, the factor it
+    /// proposes, also when it fails.
+    pub rdt: f64,
+    /// The operator the [`IntegrationOptions`] ask for, written by the
+    /// behaviour: [`Description::tangent_operator_size`] values, the blocks
+    /// of [`Description::tangent_operator_blocks`] one after the other, each
+    /// row major. Empty when none is asked.
+    pub k: &'a mut [f64],
+    /// The speed of sound, written when the [`IntegrationOptions`] ask for
+    /// it.
+    pub speed_of_sound: f64,
+    /// The state at the beginning of the time step.
+    pub s0: InitialState<'a>,
+    /// The state at the end of the time step.
+    pub s1: FinalState<'a>,
 }
 
 /// The rotations of a behaviour, or why it has none.
@@ -890,23 +934,26 @@ impl Behaviour {
         &self.description
     }
 
-    /// Integrates the behaviour over the time `step`, from the state `s0` to
-    /// the state `s1`. When `tangent` is given, the behaviour computes that
-    /// operator into the array, of length
-    /// [`Description::tangent_operator_size`]. A prediction operator is
-    /// computed alone, nothing integrated: `s1` keeps its thermodynamic
-    /// forces and internal state variables, and the [`Integration`] gives
-    /// the energies of `s0`.
+    /// Integrates the behaviour over the time step `d.dt`, from the state
+    /// `d.s0` to the state `d.s1`, as MGIS's `integrate`, and computes what
+    /// the `options` ask: an operator into `d.k`, the speed of sound into
+    /// `d.speed_of_sound`. The behaviour writes, in `d.s1`, the
+    /// thermodynamic forces, the internal state variables and the energies
+    /// it computes, and in `d.rdt` the factor by which it proposes to scale
+    /// the time step. A prediction operator is computed alone, nothing
+    /// integrated.
     ///
     /// The gradient of a finite strain behaviour is the deformation gradient
     /// F, a [`VariableType::Tensor`]: at rest, the identity, `[1.0, 1.0, 1.0,
     /// 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]` in 3D. Its thermodynamic forces and
     /// tangent operator are those [`Settings`] chose at load, as the
-    /// [`Description`] names them.
+    /// [`Description`] names them. A point-wise model has no operator: it is
+    /// integrated with [`IntegrationType::IntegrationNoTangentOperator`].
     ///
     /// ```no_run
     /// use rustfront::{
-    ///     Behaviour, FinalState, Hypothesis, InitialState, Settings, TangentOperator, TimeStep,
+    ///     Behaviour, BehaviourData, FinalState, Hypothesis, InitialState, IntegrationOptions,
+    ///     Settings, Status,
     /// };
     ///
     /// // SAFETY: `libBehaviour.so` was generated by `mfront --interface=generic`.
@@ -923,87 +970,123 @@ impl Behaviour {
     /// let (eps0, eps1) = ([0.0; 6], [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0]);
     /// let (sig0, mut sig1) = ([0.0; 6], [0.0; 6]);
     /// let mut k = vec![0.0; d.tangent_operator_size];
-    /// let s0 = InitialState {
-    ///     gradients: &eps0,
-    ///     thermodynamic_forces: &sig0,
-    ///     material_properties: &material,
-    ///     internal_state_variables: &isv0,
-    ///     external_state_variables: &temperature,
-    ///     ..Default::default()
+    /// let mut data = BehaviourData {
+    ///     dt: 1.0,
+    ///     rdt: 1.0,
+    ///     k: &mut k,
+    ///     speed_of_sound: 0.0,
+    ///     s0: InitialState {
+    ///         gradients: &eps0,
+    ///         thermodynamic_forces: &sig0,
+    ///         material_properties: &material,
+    ///         internal_state_variables: &isv0,
+    ///         external_state_variables: &temperature,
+    ///         ..Default::default()
+    ///     },
+    ///     s1: FinalState {
+    ///         gradients: &eps1,
+    ///         thermodynamic_forces: &mut sig1,
+    ///         material_properties: &material,
+    ///         internal_state_variables: &mut isv1,
+    ///         external_state_variables: &temperature,
+    ///         ..Default::default()
+    ///     },
     /// };
-    /// let mut s1 = FinalState {
-    ///     gradients: &eps1,
-    ///     thermodynamic_forces: &mut sig1,
-    ///     material_properties: &material,
-    ///     internal_state_variables: &mut isv1,
-    ///     external_state_variables: &temperature,
-    /// };
-    /// let step = TimeStep { dt: 1.0, max_scaling_factor: 1.0 };
-    /// norton.integrate(step, &s0, &mut s1, Some((TangentOperator::ConsistentTangent, &mut k)))?;
+    /// // The integration and the consistent tangent operator, by default.
+    /// let status = norton.integrate(&mut data, IntegrationOptions::default())?;
+    /// assert_eq!(status, Status::Reliable);
     /// # Ok::<(), rustfront::Error>(())
     /// ```
     ///
     /// # Errors
     ///
     /// [`Error::WrongLength`] when an array does not have the length the
-    /// [`Description`] gives, [`Error::IntegrationFailed`] when the behaviour
-    /// fails.
+    /// [`Description`] gives, `d.k` too unless no operator is asked and it
+    /// is empty; [`Error::IntegrationFailed`] when the behaviour fails.
     pub fn integrate(
         &self,
-        step: TimeStep,
-        s0: &InitialState<'_>,
-        s1: &mut FinalState<'_>,
-        tangent: Option<(TangentOperator, &mut [f64])>,
-    ) -> Result<Integration, Error> {
-        let d = &self.description;
-        let tangent_length = tangent.as_ref().map(|(_, k)| k.len());
+        d: &mut BehaviourData<'_>,
+        options: IntegrationOptions,
+    ) -> Result<Status, Error> {
+        let description = &self.description;
+        let BehaviourData {
+            dt,
+            rdt,
+            k,
+            speed_of_sound,
+            s0,
+            s1,
+        } = d;
+        let code = match options.integration_type {
+            IntegrationType::PredictionTangentOperator => -3.0,
+            IntegrationType::PredictionSecantOperator => -2.0,
+            IntegrationType::PredictionElasticOperator => -1.0,
+            IntegrationType::IntegrationNoTangentOperator => 0.0,
+            IntegrationType::IntegrationElasticOperator => 1.0,
+            IntegrationType::IntegrationSecantOperator => 2.0,
+            IntegrationType::IntegrationTangentOperator => 3.0,
+            IntegrationType::IntegrationConsistentTangentOperator => 4.0,
+        };
+        let no_operator = code == 0.0 && k.is_empty();
         let lengths = [
-            ("s0.gradients", d.gradients.size, s0.gradients.len()),
-            ("s1.gradients", d.gradients.size, s1.gradients.len()),
+            (
+                "s0.gradients",
+                description.gradients.size,
+                s0.gradients.len(),
+            ),
+            (
+                "s1.gradients",
+                description.gradients.size,
+                s1.gradients.len(),
+            ),
             (
                 "s0.thermodynamic_forces",
-                d.thermodynamic_forces.size,
+                description.thermodynamic_forces.size,
                 s0.thermodynamic_forces.len(),
             ),
             (
                 "s1.thermodynamic_forces",
-                d.thermodynamic_forces.size,
+                description.thermodynamic_forces.size,
                 s1.thermodynamic_forces.len(),
             ),
             (
                 "s0.material_properties",
-                d.material_properties.size,
+                description.material_properties.size,
                 s0.material_properties.len(),
             ),
             (
                 "s1.material_properties",
-                d.material_properties.size,
+                description.material_properties.size,
                 s1.material_properties.len(),
             ),
             (
                 "s0.internal_state_variables",
-                d.internal_state_variables.size,
+                description.internal_state_variables.size,
                 s0.internal_state_variables.len(),
             ),
             (
                 "s1.internal_state_variables",
-                d.internal_state_variables.size,
+                description.internal_state_variables.size,
                 s1.internal_state_variables.len(),
             ),
             (
                 "s0.external_state_variables",
-                d.external_state_variables.size,
+                description.external_state_variables.size,
                 s0.external_state_variables.len(),
             ),
             (
                 "s1.external_state_variables",
-                d.external_state_variables.size,
+                description.external_state_variables.size,
                 s1.external_state_variables.len(),
             ),
             (
-                "tangent",
-                d.tangent_operator_size,
-                tangent_length.unwrap_or(d.tangent_operator_size),
+                "k",
+                if no_operator {
+                    0
+                } else {
+                    description.tangent_operator_size
+                },
+                k.len(),
             ),
         ];
         if let Some(&(array, expected, found)) = lengths.iter().find(|(_, e, f)| e != f) {
@@ -1013,50 +1096,34 @@ impl Behaviour {
                 found,
             });
         }
-        // `K[0]` tells the behaviour which operator to compute, 0 for none; a
-        // finite strain behaviour reads its stress measure and tangent
-        // operator in `K[1]` and `K[2]`. They must be readable even when no
-        // operator is requested, hence a three values array when the caller
-        // gives none (or an empty one). A tangent operator of a finite strain
-        // behaviour has at least 9 values.
+        // `K[0]` tells the behaviour what to compute, 100 more for the speed
+        // of sound; a finite strain behaviour reads its stress measure and
+        // tangent operator in `K[1]` and `K[2]`. They must be readable even
+        // when no operator is asked, hence a three values array when `k` is
+        // empty, as for a point-wise model. A tangent operator of a finite
+        // strain behaviour has at least 9 values.
         let mut no_tangent = [0.0; 3];
-        let k = match tangent {
-            Some((operator, k)) if !k.is_empty() => {
-                k[0] = match operator {
-                    TangentOperator::Elastic => 1.0,
-                    TangentOperator::Secant => 2.0,
-                    TangentOperator::Tangent => 3.0,
-                    TangentOperator::ConsistentTangent => 4.0,
-                    TangentOperator::PredictionElastic => -1.0,
-                    TangentOperator::PredictionSecant => -2.0,
-                    TangentOperator::PredictionTangent => -3.0,
-                };
-                k
-            }
-            _ => &mut no_tangent[..],
-        };
-        if let Some(options) = self.finite_strain {
-            k[1..3].copy_from_slice(&options);
+        let k: &mut [f64] = if k.is_empty() { &mut no_tangent } else { k };
+        k[0] = code
+            + if options.compute_speed_of_sound {
+                100.0
+            } else {
+                0.0
+            };
+        if let Some(finite_strain) = self.finite_strain {
+            k[1..3].copy_from_slice(&finite_strain);
         }
-        // A behaviour that does not compute the energies leaves them as they
-        // were at the beginning of the step.
-        let mut stored_energy = s0.stored_energy;
-        let mut dissipated_energy = s0.dissipated_energy;
-        // Only read to compute the speed of sound, which is never requested.
-        let mass_density = 0.0;
-        let mut speed_of_sound = 0.0;
-        let mut rdt = step.max_scaling_factor;
         let mut message = [0_u8; ffi::ERROR_MESSAGE_SIZE];
         let mut data = ffi::BehaviourData {
             error_message: message.as_mut_ptr().cast(),
-            dt: step.dt,
+            dt: *dt,
             k: k.as_mut_ptr(),
-            rdt: &mut rdt,
-            speed_of_sound: &mut speed_of_sound,
+            rdt,
+            speed_of_sound,
             s0: ffi::InitialState {
                 gradients: s0.gradients.as_ptr(),
                 thermodynamic_forces: s0.thermodynamic_forces.as_ptr(),
-                mass_density: &mass_density,
+                mass_density: &s0.mass_density,
                 material_properties: s0.material_properties.as_ptr(),
                 internal_state_variables: s0.internal_state_variables.as_ptr(),
                 stored_energy: &s0.stored_energy,
@@ -1066,35 +1133,34 @@ impl Behaviour {
             s1: ffi::State {
                 gradients: s1.gradients.as_ptr(),
                 thermodynamic_forces: s1.thermodynamic_forces.as_mut_ptr(),
-                mass_density: &mass_density,
+                mass_density: &s1.mass_density,
                 material_properties: s1.material_properties.as_ptr(),
                 internal_state_variables: s1.internal_state_variables.as_mut_ptr(),
-                stored_energy: &mut stored_energy,
-                dissipated_energy: &mut dissipated_energy,
+                stored_energy: &mut s1.stored_energy,
+                dissipated_energy: &mut s1.dissipated_energy,
                 external_state_variables: s1.external_state_variables.as_ptr(),
             },
         };
         // SAFETY: `integrate` was read from the library with its signature at
         // load time. Every array has the length the behaviour reads or writes,
-        // checked above, and outlives the call; the scalars and the error
-        // buffer are locals of this function.
+        // checked above, and outlives the call, as the scalars, borrowed from
+        // `d`, and the error buffer, a local of this function.
         let status = unsafe { (self.integrate)(&mut data) };
-        if status < 0 {
-            // The buffer was zeroed, and the behaviour writes at most
-            // `ERROR_MESSAGE_SIZE - 1` bytes followed by a NUL.
-            let message = CStr::from_bytes_until_nul(&message)
-                .map(|m| m.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            return Err(Error::IntegrationFailed {
-                message,
-                time_step_scaling_factor: rdt,
-            });
+        match status {
+            1.. => Ok(Status::Reliable),
+            0 => Ok(Status::Unreliable),
+            _ => {
+                // The buffer was zeroed, and the behaviour writes at most
+                // `ERROR_MESSAGE_SIZE - 1` bytes followed by a NUL.
+                let message = CStr::from_bytes_until_nul(&message)
+                    .map(|m| m.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                Err(Error::IntegrationFailed {
+                    message,
+                    time_step_scaling_factor: *rdt,
+                })
+            }
         }
-        Ok(Integration {
-            time_step_scaling_factor: rdt,
-            stored_energy,
-            dissipated_energy,
-        })
     }
 }
 

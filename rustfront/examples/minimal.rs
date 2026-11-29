@@ -11,7 +11,7 @@
 
 use rustfront::voigt::{self, Shear};
 use rustfront::{
-    Behaviour, FinalState, Hypothesis, InitialState, Settings, TangentOperator, TimeStep,
+    Behaviour, BehaviourData, FinalState, Hypothesis, InitialState, IntegrationOptions, Settings,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -69,34 +69,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stress1 = [0.0; 6];
     let mut tangent = vec![0.0; d.tangent_operator_size];
 
-    let s0 = InitialState {
-        gradients: &strain0,
-        thermodynamic_forces: &stress0,
-        material_properties: &material,
-        internal_state_variables: &isv0,
-        external_state_variables: &temperature,
-        ..Default::default()
-    };
-    let mut s1 = FinalState {
-        gradients: &strain1,
-        thermodynamic_forces: &mut stress1,
-        material_properties: &material,
-        internal_state_variables: &mut isv1,
-        external_state_variables: &temperature,
-    };
-    let operator = Some((TangentOperator::ConsistentTangent, tangent.as_mut_slice()));
-    let result = behaviour.integrate(
-        TimeStep {
-            dt: 1.0,
-            max_scaling_factor: 1.0,
+    // The data of the integration, as MGIS's BehaviourDataView: the time
+    // step, the factor by which the behaviour may scale it, the tangent
+    // operator and the speed of sound it writes, the two states.
+    let mut data = BehaviourData {
+        dt: 1.0,
+        rdt: 1.0,
+        k: &mut tangent,
+        speed_of_sound: 0.0,
+        s0: InitialState {
+            gradients: &strain0,
+            thermodynamic_forces: &stress0,
+            material_properties: &material,
+            internal_state_variables: &isv0,
+            external_state_variables: &temperature,
+            ..Default::default()
         },
-        &s0,
-        &mut s1,
-        operator,
-    )?;
+        s1: FinalState {
+            gradients: &strain1,
+            thermodynamic_forces: &mut stress1,
+            material_properties: &material,
+            internal_state_variables: &mut isv1,
+            external_state_variables: &temperature,
+            ..Default::default()
+        },
+    };
+    // The integration and the consistent tangent operator, by default.
+    let status = behaviour.integrate(&mut data, IntegrationOptions::default())?;
     println!(
-        "integrated, time step scaling factor {}",
-        result.time_step_scaling_factor
+        "integrated: {status:?}, time step scaling factor {}, stored energy {:.4e}",
+        data.rdt, data.s1.stored_energy
     );
 
     // Back to the standard Voigt notation: xx, yy, zz, yz, xz, xy.

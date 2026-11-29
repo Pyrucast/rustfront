@@ -7,9 +7,10 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use rustfront::{
-    Behaviour, BehaviourType, Bounds, Error, FinalState, FiniteStrainTangentOperator, Frame,
-    Hypothesis, InitialState, Kinematic, MaterialProperty, OutOfBoundsPolicy, ParameterValue,
-    Rotated, Rotation, Settings, StressMeasure, Symmetry, TangentOperator, TimeStep, VariableType,
+    Behaviour, BehaviourData, BehaviourType, Bounds, Error, FinalState,
+    FiniteStrainTangentOperator, Frame, Hypothesis, InitialState, IntegrationOptions,
+    IntegrationType, Kinematic, MaterialProperty, OutOfBoundsPolicy, ParameterValue, Rotated,
+    Rotation, Settings, Status, StressMeasure, Symmetry, VariableType,
 };
 
 const YOUNG: f64 = 200e9;
@@ -65,6 +66,8 @@ struct Computed {
     internal_state_variables: Vec<f64>,
     /// Zero when no tangent operator is asked.
     tangent: Vec<f64>,
+    /// Zero for a behaviour that does not compute it.
+    stored_energy: f64,
 }
 
 /// Integrates `behaviour` over a step of 0.1 from rest (no strain, or the
@@ -88,31 +91,43 @@ fn integrate(
     let (mut forces1, mut isv1) = (forces0.clone(), isv0.clone());
     let mut k = vec![0.0; d.tangent_operator_size];
     let temperature = [temperature];
-    let s0 = InitialState {
-        gradients: &g0,
-        thermodynamic_forces: &forces0,
-        material_properties: material,
-        internal_state_variables: &isv0,
-        external_state_variables: &temperature,
-        ..Default::default()
-    };
-    let mut s1 = FinalState {
-        gradients: g1,
-        thermodynamic_forces: &mut forces1,
-        material_properties: material,
-        internal_state_variables: &mut isv1,
-        external_state_variables: &temperature,
-    };
-    let step = TimeStep {
+    let mut data = BehaviourData {
         dt: 0.1,
-        max_scaling_factor: 1.0,
+        rdt: 1.0,
+        k: &mut k,
+        speed_of_sound: 0.0,
+        s0: InitialState {
+            gradients: &g0,
+            thermodynamic_forces: &forces0,
+            material_properties: material,
+            internal_state_variables: &isv0,
+            external_state_variables: &temperature,
+            ..Default::default()
+        },
+        s1: FinalState {
+            gradients: g1,
+            thermodynamic_forces: &mut forces1,
+            material_properties: material,
+            internal_state_variables: &mut isv1,
+            external_state_variables: &temperature,
+            ..Default::default()
+        },
     };
-    let consistent = tangent.then_some((TangentOperator::ConsistentTangent, k.as_mut_slice()));
-    behaviour.integrate(step, &s0, &mut s1, consistent)?;
+    let options = IntegrationOptions {
+        integration_type: if tangent {
+            IntegrationType::IntegrationConsistentTangentOperator
+        } else {
+            IntegrationType::IntegrationNoTangentOperator
+        },
+        compute_speed_of_sound: false,
+    };
+    behaviour.integrate(&mut data, options)?;
+    let stored_energy = data.s1.stored_energy;
     Ok(Computed {
         thermodynamic_forces: forces1,
         internal_state_variables: isv1,
         tangent: k,
+        stored_energy,
     })
 }
 
@@ -381,6 +396,8 @@ fn uniaxial_strain_gives_the_elastic_stress_and_tangent() {
     .unwrap();
     let eps = [e, 0.0, 0.0, 0.0, 0.0, 0.0];
     let c = integrate(&elasticity, &[YOUNG, POISSON], TEMPERATURE[0], &eps, true).unwrap();
+    // Elasticity computes its stored energy, σ:ε/2, in the final state.
+    assert_close(c.stored_energy, (LAMBDA + 2.0 * MU) * e * e / 2.0);
     let (sig, k) = (c.thermodynamic_forces, c.tangent);
     assert_close(sig[0], (LAMBDA + 2.0 * MU) * e);
     assert_close(sig[1], LAMBDA * e);
@@ -407,38 +424,42 @@ fn prediction_operators_integrate_nothing() {
         let mut isv1 = vec![7.0; d.internal_state_variables.size];
         let material = [YOUNG, POISSON, 240.0];
         let material = &material[..d.material_properties.size];
-        let s0 = InitialState {
-            gradients: &g0,
-            thermodynamic_forces: &forces0,
-            material_properties: material,
-            internal_state_variables: &isv0,
-            external_state_variables: &TEMPERATURE,
-            stored_energy: 3.0,
-            dissipated_energy: 4.0,
-        };
-        let mut s1 = FinalState {
-            gradients: &g1,
-            thermodynamic_forces: &mut forces1,
-            material_properties: material,
-            internal_state_variables: &mut isv1,
-            external_state_variables: &TEMPERATURE,
-        };
-        let step = TimeStep {
-            dt: 1.0,
-            max_scaling_factor: 1.0,
-        };
         let mut k = vec![0.0; d.tangent_operator_size];
-        let prediction = Some((TangentOperator::PredictionElastic, k.as_mut_slice()));
-        let outcome = behaviour.integrate(step, &s0, &mut s1, prediction);
-        (outcome, forces1, isv1, k)
+        let mut data = BehaviourData {
+            dt: 1.0,
+            rdt: 1.0,
+            k: &mut k,
+            speed_of_sound: 0.0,
+            s0: InitialState {
+                gradients: &g0,
+                thermodynamic_forces: &forces0,
+                material_properties: material,
+                internal_state_variables: &isv0,
+                external_state_variables: &TEMPERATURE,
+                ..Default::default()
+            },
+            s1: FinalState {
+                gradients: &g1,
+                thermodynamic_forces: &mut forces1,
+                material_properties: material,
+                internal_state_variables: &mut isv1,
+                stored_energy: 7.0,
+                dissipated_energy: 7.0,
+                external_state_variables: &TEMPERATURE,
+                ..Default::default()
+            },
+        };
+        let prediction = IntegrationOptions {
+            integration_type: IntegrationType::PredictionElasticOperator,
+            ..Default::default()
+        };
+        let outcome = behaviour.integrate(&mut data, prediction);
+        let energies = [data.s1.stored_energy, data.s1.dissipated_energy];
+        (outcome, [forces1, isv1, energies.to_vec()].concat(), k)
     };
-    let (outcome, forces1, isv1, k) = predict("Elasticity");
-    let integration = outcome.unwrap();
-    assert_eq!(
-        (integration.stored_energy, integration.dissipated_energy),
-        (3.0, 4.0)
-    );
-    assert!(forces1.iter().chain(&isv1).all(|v| *v == 7.0));
+    let (outcome, untouched, k) = predict("Elasticity");
+    assert_eq!(outcome.unwrap(), Status::Reliable);
+    assert!(untouched.iter().all(|v| *v == 7.0), "{untouched:?}");
     assert_close(k[0], LAMBDA + 2.0 * MU);
     assert_close(k[1], LAMBDA);
     assert_close(k[3 * 6 + 3], 2.0 * MU);
@@ -447,6 +468,67 @@ fn prediction_operators_integrate_nothing() {
     assert!(
         matches!(outcome, Err(Error::IntegrationFailed { .. })),
         "{outcome:?}"
+    );
+}
+
+#[test]
+fn speed_of_sound_on_request() {
+    let elasticity = load(
+        "Elasticity",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    // The speed of the compression waves, from the mass density at the end
+    // of the step for an integration, at its beginning for a prediction;
+    // nothing written unless asked.
+    let speed = |integration_type, compute_speed_of_sound| {
+        let (eps0, eps1) = ([0.0; 6], [1e-3, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let (sig0, mut sig1) = ([0.0; 6], [0.0; 6]);
+        let (isv0, mut isv1) = ([0.0], [0.0]);
+        let material = [YOUNG, POISSON];
+        let mut k = [0.0; 36];
+        let mut data = BehaviourData {
+            dt: 1.0,
+            rdt: 1.0,
+            k: &mut k,
+            speed_of_sound: -1.0,
+            s0: InitialState {
+                gradients: &eps0,
+                thermodynamic_forces: &sig0,
+                mass_density: 2000.0,
+                material_properties: &material,
+                internal_state_variables: &isv0,
+                external_state_variables: &TEMPERATURE,
+                ..Default::default()
+            },
+            s1: FinalState {
+                gradients: &eps1,
+                thermodynamic_forces: &mut sig1,
+                mass_density: 8000.0,
+                material_properties: &material,
+                internal_state_variables: &mut isv1,
+                external_state_variables: &TEMPERATURE,
+                ..Default::default()
+            },
+        };
+        let options = IntegrationOptions {
+            integration_type,
+            compute_speed_of_sound,
+        };
+        elasticity.integrate(&mut data, options).unwrap();
+        data.speed_of_sound
+    };
+    let integration = IntegrationType::IntegrationConsistentTangentOperator;
+    assert_close(
+        speed(integration, true),
+        ((LAMBDA + 2.0 * MU) / 8000.0).sqrt(),
+    );
+    assert_eq!(speed(integration, false), -1.0);
+    let prediction = IntegrationType::PredictionElasticOperator;
+    assert_close(
+        speed(prediction, true),
+        ((LAMBDA + 2.0 * MU) / 2000.0).sqrt(),
     );
 }
 
@@ -525,30 +607,33 @@ fn arrays_of_the_wrong_length_are_refused() {
     // Six values instead of seven: the elastic strain without p.
     let isv0 = [0.0; 7];
     let mut isv1 = [0.0; 6];
-    let s0 = InitialState {
-        gradients: &zero,
-        thermodynamic_forces: &zero,
-        material_properties: &material,
-        internal_state_variables: &isv0,
-        external_state_variables: &TEMPERATURE,
+    let mut data = BehaviourData {
+        dt: 0.1,
+        rdt: 1.0,
+        k: &mut [],
+        speed_of_sound: 0.0,
+        s0: InitialState {
+            gradients: &zero,
+            thermodynamic_forces: &zero,
+            material_properties: &material,
+            internal_state_variables: &isv0,
+            external_state_variables: &TEMPERATURE,
+            ..Default::default()
+        },
+        s1: FinalState {
+            gradients: &zero,
+            thermodynamic_forces: &mut sig,
+            material_properties: &material,
+            internal_state_variables: &mut isv1,
+            external_state_variables: &TEMPERATURE,
+            ..Default::default()
+        },
+    };
+    let no_operator = IntegrationOptions {
+        integration_type: IntegrationType::IntegrationNoTangentOperator,
         ..Default::default()
     };
-    let mut s1 = FinalState {
-        gradients: &zero,
-        thermodynamic_forces: &mut sig,
-        material_properties: &material,
-        internal_state_variables: &mut isv1,
-        external_state_variables: &TEMPERATURE,
-    };
-    let r = behaviour.integrate(
-        TimeStep {
-            dt: 0.1,
-            max_scaling_factor: 1.0,
-        },
-        &s0,
-        &mut s1,
-        None,
-    );
+    let r = behaviour.integrate(&mut data, no_operator);
     assert!(
         matches!(
             r,
@@ -556,6 +641,21 @@ fn arrays_of_the_wrong_length_are_refused() {
                 array: "s1.internal_state_variables",
                 expected: 7,
                 found: 6
+            })
+        ),
+        "{r:?}"
+    );
+    // An operator is asked: `k` must hold it.
+    let mut isv1 = [0.0; 7];
+    data.s1.internal_state_variables = &mut isv1;
+    let r = behaviour.integrate(&mut data, IntegrationOptions::default());
+    assert!(
+        matches!(
+            r,
+            Err(Error::WrongLength {
+                array: "k",
+                expected: 36,
+                found: 0
             })
         ),
         "{r:?}"
@@ -668,27 +768,34 @@ fn the_time_step_may_grow_up_to_the_given_factor() {
     let material = [8e-67, 8.2, YOUNG, POISSON];
     let (zero, mut sig) = ([0.0; 6], [0.0; 6]);
     let (isv0, mut isv1) = ([0.0; 7], [0.0; 7]);
-    let s0 = InitialState {
-        gradients: &zero,
-        thermodynamic_forces: &zero,
-        material_properties: &material,
-        internal_state_variables: &isv0,
-        external_state_variables: &TEMPERATURE,
+    let mut data = BehaviourData {
+        dt: 0.1,
+        rdt: 2.0,
+        k: &mut [],
+        speed_of_sound: 0.0,
+        s0: InitialState {
+            gradients: &zero,
+            thermodynamic_forces: &zero,
+            material_properties: &material,
+            internal_state_variables: &isv0,
+            external_state_variables: &TEMPERATURE,
+            ..Default::default()
+        },
+        s1: FinalState {
+            gradients: &zero,
+            thermodynamic_forces: &mut sig,
+            material_properties: &material,
+            internal_state_variables: &mut isv1,
+            external_state_variables: &TEMPERATURE,
+            ..Default::default()
+        },
+    };
+    let options = IntegrationOptions {
+        integration_type: IntegrationType::IntegrationNoTangentOperator,
         ..Default::default()
     };
-    let mut s1 = FinalState {
-        gradients: &zero,
-        thermodynamic_forces: &mut sig,
-        material_properties: &material,
-        internal_state_variables: &mut isv1,
-        external_state_variables: &TEMPERATURE,
-    };
-    let step = TimeStep {
-        dt: 0.1,
-        max_scaling_factor: 2.0,
-    };
-    let r = behaviour.integrate(step, &s0, &mut s1, None).unwrap();
-    assert_eq!(r.time_step_scaling_factor, 2.0);
+    let status = behaviour.integrate(&mut data, options).unwrap();
+    assert_eq!((status, data.rdt), (Status::Reliable, 2.0));
 }
 
 #[test]
@@ -712,21 +819,28 @@ fn models_are_integrated_like_behaviours() {
         let swelling = load("Swelling", Hypothesis::Tridimensional, settings).unwrap();
         let (external0, external1) = ([293.15, 0.0], [293.15, 10.0]);
         let (isv0, mut isv1) = ([0.0], [0.0]);
-        let s0 = InitialState {
-            internal_state_variables: &isv0,
-            external_state_variables: &external0,
-            ..Default::default()
-        };
-        let mut s1 = FinalState {
-            internal_state_variables: &mut isv1,
-            external_state_variables: &external1,
-            ..Default::default()
-        };
-        let step = TimeStep {
+        let mut data = BehaviourData {
             dt: 1.0,
-            max_scaling_factor: 1.0,
+            rdt: 1.0,
+            k: &mut [],
+            speed_of_sound: 0.0,
+            s0: InitialState {
+                internal_state_variables: &isv0,
+                external_state_variables: &external0,
+                ..Default::default()
+            },
+            s1: FinalState {
+                internal_state_variables: &mut isv1,
+                external_state_variables: &external1,
+                ..Default::default()
+            },
         };
-        swelling.integrate(step, &s0, &mut s1, None).unwrap();
+        // A model computes no operator.
+        let options = IntegrationOptions {
+            integration_type: IntegrationType::IntegrationNoTangentOperator,
+            ..Default::default()
+        };
+        swelling.integrate(&mut data, options).unwrap();
         isv1[0]
     }
     assert_close(swell(&Settings::default()), 1e-3 * 10.0);

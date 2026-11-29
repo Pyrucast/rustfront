@@ -1,8 +1,8 @@
 //! Reading `.mtest` files: the subset of MTest's syntax listed in the README.
 
 use rustfront::{
-    FiniteStrainTangentOperator, Hypothesis, OutOfBoundsPolicy, ParameterValue, Rotation,
-    StressMeasure, TangentOperator,
+    FiniteStrainTangentOperator, Hypothesis, IntegrationType, OutOfBoundsPolicy, ParameterValue,
+    Rotation, StressMeasure,
 };
 
 use crate::expression::Expression;
@@ -27,7 +27,7 @@ pub enum Prediction {
     /// From the state that this prediction operator of the behaviour
     /// predicts: `ElasticPrediction`, `SecantOperatorPrediction`,
     /// `TangentOperatorPrediction`.
-    Operator(TangentOperator),
+    Operator(IntegrationType),
 }
 
 /// A test read from a `.mtest` file.
@@ -59,7 +59,7 @@ pub struct Test {
     pub maximum_sub_steps: usize,
     /// `@StiffnessMatrixType`: the tangent operator of the iterations, the
     /// consistent one by default.
-    pub stiffness: TangentOperator,
+    pub stiffness: IntegrationType,
     /// MTest's Cast3M acceleration algorithm, its trigger and its period:
     /// `None` without acceleration.
     pub acceleration: Option<(usize, usize)>,
@@ -343,7 +343,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
         stress_epsilon: 1e-3,
         maximum_iterations: 100,
         maximum_sub_steps: 10,
-        stiffness: TangentOperator::ConsistentTangent,
+        stiffness: IntegrationType::IntegrationConsistentTangentOperator,
         acceleration: None,
         rotation: None,
         stress_measure: StressMeasure::Cauchy,
@@ -666,10 +666,12 @@ pub fn parse(source: &str) -> Result<Test, String> {
             }
             "@StiffnessMatrixType" => {
                 test.stiffness = match tokens.text()?.as_str() {
-                    "Elastic" => TangentOperator::Elastic,
-                    "SecantOperator" => TangentOperator::Secant,
-                    "TangentOperator" => TangentOperator::Tangent,
-                    "ConsistentTangentOperator" => TangentOperator::ConsistentTangent,
+                    "Elastic" => IntegrationType::IntegrationElasticOperator,
+                    "SecantOperator" => IntegrationType::IntegrationSecantOperator,
+                    "TangentOperator" => IntegrationType::IntegrationTangentOperator,
+                    "ConsistentTangentOperator" => {
+                        IntegrationType::IntegrationConsistentTangentOperator
+                    }
                     other => {
                         return Err(format!(
                             "line {line}: `{other}` is not a stiffness matrix type: Elastic, \
@@ -682,12 +684,14 @@ pub fn parse(source: &str) -> Result<Test, String> {
                 test.prediction = match tokens.text()?.as_str() {
                     "NoPrediction" => Prediction::None,
                     "LinearPrediction" => Prediction::Linear,
-                    "ElasticPrediction" => Prediction::Operator(TangentOperator::PredictionElastic),
+                    "ElasticPrediction" => {
+                        Prediction::Operator(IntegrationType::PredictionElasticOperator)
+                    }
                     "SecantOperatorPrediction" => {
-                        Prediction::Operator(TangentOperator::PredictionSecant)
+                        Prediction::Operator(IntegrationType::PredictionSecantOperator)
                     }
                     "TangentOperatorPrediction" => {
-                        Prediction::Operator(TangentOperator::PredictionTangent)
+                        Prediction::Operator(IntegrationType::PredictionTangentOperator)
                     }
                     policy => {
                         return Err(format!(
@@ -971,7 +975,7 @@ mod tests {
             ]
         );
         assert_eq!(test.out_of_bounds_policy, Some(OutOfBoundsPolicy::Strict));
-        assert_eq!(test.stiffness, TangentOperator::Elastic);
+        assert_eq!(test.stiffness, IntegrationType::IntegrationElasticOperator);
         assert_eq!(test.acceleration, Some((4, 3)));
         assert_eq!(
             test.material_property_laws,
@@ -992,7 +996,10 @@ mod tests {
         );
         let test = parse(&source).unwrap();
         assert_eq!(test.acceleration, Some((5, 2)));
-        assert_eq!(test.stiffness, TangentOperator::ConsistentTangent);
+        assert_eq!(
+            test.stiffness,
+            IntegrationType::IntegrationConsistentTangentOperator
+        );
         for (keywords, message) in [
             (
                 "@AccelerationAlgorithm 'Secant';",
