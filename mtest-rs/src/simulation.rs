@@ -8,7 +8,7 @@ use rustfront::{
 };
 
 use crate::finite_strain;
-use crate::input::{Evolution, Imposed, Test};
+use crate::input::{Evolution, Imposed, Prediction, Test};
 
 /// Runs the test, the material properties `laws` loaded from the libraries
 /// the file names. The result is the description of each column of the
@@ -44,6 +44,13 @@ pub fn run(
             "`{}`: in the {} hypothesis, only the Cauchy stress and its derivative \
              with respect to the deformation gradient are supported, as in MTest",
             d.name, test.hypothesis
+        ));
+    }
+    if finite_strain && matches!(test.prediction, Prediction::Operator(_)) {
+        return Err(format!(
+            "`{}`: no prediction operator for a finite strain behaviour, \
+             only `NoPrediction` or `LinearPrediction`",
+            d.name
         ));
     }
     // A small strain behaviour loaded in 3D, used in the hypothesis of the
@@ -539,7 +546,7 @@ pub fn run(
         // The iterations start from the previous state, or with a linear
         // prediction, as MTest, from its extrapolation along the last step.
         let mut u1 = match &previous {
-            Some((before, length)) if test.linear_prediction => u0
+            Some((before, length)) if test.prediction == Prediction::Linear => u0
                 .iter()
                 .zip(before)
                 .map(|(u, b)| u + (u - b) * (target - t) / length)
@@ -549,8 +556,17 @@ pub fn run(
         let mut stress1 = vec![0.0; m];
         let mut isv1 = isv0.clone();
         let mut iterations = 0;
+        // With a prediction operator, as MTest, the iterations start from
+        // the state it predicts: the first pass of the loop asks the
+        // behaviour for that operator alone, over a step of 1, and solves
+        // the system it makes with the residual at the beginning of the step,
+        // without counting as an iteration.
+        let mut predicting = match test.prediction {
+            Prediction::Operator(operator) if unknowns > 0 => Some(operator),
+            _ => None,
+        };
         let outcome = loop {
-            iterations += 1;
+            iterations += usize::from(predicting.is_none());
             // The strain the behaviour sees: without the thermal strain, the
             // other components of a wrapped behaviour zero.
             let (mut g0, mut g1) = (u0[..n].to_vec(), u1[..n].to_vec());
@@ -610,14 +626,23 @@ pub fn run(
                 internal_state_variables: &mut isv1,
                 external_state_variables: &external1,
             };
-            let operator = Some((test.stiffness, tangent.as_mut_slice()));
+            let operator = Some((predicting.unwrap_or(test.stiffness), tangent.as_mut_slice()));
             // As MGIS by default: the behaviour may not propose a larger step.
             let step = TimeStep {
-                dt: target - t,
+                dt: if predicting.is_some() {
+                    1.0
+                } else {
+                    target - t
+                },
                 max_scaling_factor: 1.0,
             };
             let integration = match behaviour.integrate(step, &s0, &mut s1, operator) {
                 Ok(integration) => integration,
+                // As MTest, without prediction when the behaviour has none.
+                Err(_) if predicting.is_some() => {
+                    predicting = None;
+                    continue;
+                }
                 Err(e) => break Err(e.to_string()),
             };
             if let Some(r) = &test.rotation {
@@ -658,6 +683,19 @@ pub fn run(
             // once, without Newton iterations.
             if unknowns == 0 {
                 break Ok(integration);
+            }
+            // The prediction solves with the stress at the beginning of the
+            // step, minus, for a small strain behaviour, the increment of
+            // the thermal strain through the operator.
+            if predicting.is_some() {
+                stress1.clone_from(&stress0);
+                if small_strain {
+                    for (i, s) in stress1.iter_mut().enumerate() {
+                        for j in 0..n {
+                            *s -= k[n * i + j] * (thermal1[j] - thermal0[j]);
+                        }
+                    }
+                }
             }
             let a = *normalisation.get_or_insert_with(|| k.iter().fold(0.0, |m, v| m.max(v.abs())));
 
@@ -727,13 +765,16 @@ pub fn run(
             for (u, d) in u1.iter_mut().zip(&delta) {
                 *u -= d;
             }
+            if predicting.take().is_some() {
+                continue;
+            }
 
-            // MTest's criteria: never at the first iteration, then the
-            // correction and the residual of this iteration on the strain
-            // components, and every constraint.
+            // MTest's criteria: never at the first iteration without a
+            // prediction, then the correction and the residual of this
+            // iteration on the strain components, and every constraint.
             let correction = delta[..n].iter().fold(0.0_f64, |m, d| m.max(d.abs()));
             let largest = residual[..n].iter().fold(0.0_f64, |m, r| m.max(r.abs()));
-            let converged = iterations > 1
+            let converged = (iterations > 1 || test.prediction != Prediction::None)
                 && correction <= test.strain_epsilon
                 && largest <= test.stress_epsilon
                 && constraints.iter().all(|&(kind, c, evolution)| match kind {

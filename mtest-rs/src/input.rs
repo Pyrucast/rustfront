@@ -17,6 +17,19 @@ pub enum Imposed {
     Stress,
 }
 
+/// Where the iterations of a step start, `@PredictionPolicy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prediction {
+    /// From the state at the end of the previous step, `NoPrediction`.
+    None,
+    /// From the extrapolation of the previous step, `LinearPrediction`.
+    Linear,
+    /// From the state that this prediction operator of the behaviour
+    /// predicts: `ElasticPrediction`, `SecantOperatorPrediction`,
+    /// `TangentOperatorPrediction`.
+    Operator(TangentOperator),
+}
+
 /// A test read from a `.mtest` file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {
@@ -66,9 +79,7 @@ pub struct Test {
     /// small strain behaviour loaded in 3D, used in the hypothesis of the
     /// test, its other components of the strain zero.
     pub tridimensional_wrapper: bool,
-    /// `@PredictionPolicy 'LinearPrediction'`: each step starts from the
-    /// extrapolation of the previous one.
-    pub linear_prediction: bool,
+    pub prediction: Prediction,
     /// Whether mtest-rs computes, as MTest, the thermal strain of a small
     /// strain behaviour: `@HandleThermalExpansion`, true by default.
     pub handle_thermal_expansion: bool,
@@ -340,7 +351,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
         initial_gradients: None,
         initial_stress: None,
         tridimensional_wrapper: false,
-        linear_prediction: false,
+        prediction: Prediction::None,
         handle_thermal_expansion: true,
         reference_temperature: 293.15,
     };
@@ -668,13 +679,21 @@ pub fn parse(source: &str) -> Result<Test, String> {
                 };
             }
             "@PredictionPolicy" => {
-                test.linear_prediction = match tokens.text()?.as_str() {
-                    "NoPrediction" => false,
-                    "LinearPrediction" => true,
+                test.prediction = match tokens.text()?.as_str() {
+                    "NoPrediction" => Prediction::None,
+                    "LinearPrediction" => Prediction::Linear,
+                    "ElasticPrediction" => Prediction::Operator(TangentOperator::PredictionElastic),
+                    "SecantOperatorPrediction" => {
+                        Prediction::Operator(TangentOperator::PredictionSecant)
+                    }
+                    "TangentOperatorPrediction" => {
+                        Prediction::Operator(TangentOperator::PredictionTangent)
+                    }
                     policy => {
                         return Err(format!(
                             "line {line}: the prediction policy `{policy}` is not supported \
-                             (`NoPrediction` or `LinearPrediction`)"
+                             (`NoPrediction`, `LinearPrediction`, `ElasticPrediction`, \
+                             `SecantOperatorPrediction` or `TangentOperatorPrediction`)"
                         ))
                     }
                 };

@@ -86,8 +86,10 @@ for case in "$root"/mtest-rs/cases/*.mtest; do
     fi
     # Both follow the same algorithm: the same number of Newton iterations at
     # every step, and none at all for a point-wise model (grep then finds
-    # nothing, which must not stop the script).
-    mtest_iterations=$({ grep -o 'after [0-9]* iterations' "$name.mtest.log" || true; } | awk '{print $2}' | xargs)
+    # nothing, which must not stop the script). MTest writes "after one
+    # iteration" when the first one converges, after a prediction.
+    mtest_iterations=$({ grep -oE 'after ([0-9]+ iterations|one iteration)' "$name.mtest.log" || true; } \
+        | awk '{print ($2 == "one" ? 1 : $2)}' | xargs)
     rs_iterations=$({ grep -o ': [0-9]* iteration' "$name.mtest-rs.log" || true; } | awk '{print $2}' | xargs)
     if [ "$mtest_iterations" = "$rs_iterations" ]; then
         echo "same iterations at every step: ${rs_iterations:-none, nothing to solve}"

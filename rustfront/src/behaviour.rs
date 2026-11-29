@@ -243,6 +243,13 @@ pub struct Description {
 }
 
 /// The tangent operator the behaviour is asked to compute.
+///
+/// The first four come with the integration. The prediction operators come
+/// alone, as in MGIS: the behaviour computes one from the state at the
+/// beginning of the step, the gradients and external state variables at its
+/// end, and integrates nothing; the thermodynamic forces, the internal state
+/// variables and the energies at the end are left unchanged. Not every
+/// behaviour provides them: [`Error::IntegrationFailed`] otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TangentOperator {
     /// The elastic operator.
@@ -254,6 +261,12 @@ pub enum TangentOperator {
     /// The consistent tangent operator, the one a Newton-Raphson algorithm
     /// needs.
     ConsistentTangent,
+    /// The elastic prediction operator, without integration.
+    PredictionElastic,
+    /// The secant prediction operator, without integration.
+    PredictionSecant,
+    /// The tangent prediction operator, without integration.
+    PredictionTangent,
 }
 
 /// The state at the beginning of the time step, borrowed from the caller.
@@ -799,7 +812,10 @@ impl Behaviour {
     /// Integrates the behaviour over the time `step`, from the state `s0` to
     /// the state `s1`. When `tangent` is given, the behaviour computes that
     /// operator into the array, of length
-    /// [`Description::tangent_operator_size`].
+    /// [`Description::tangent_operator_size`]. A prediction operator is
+    /// computed alone, nothing integrated: `s1` keeps its thermodynamic
+    /// forces and internal state variables, and the [`Integration`] gives
+    /// the energies of `s0`.
     ///
     /// The gradient of a finite strain behaviour is the deformation gradient
     /// F, a [`VariableType::Tensor`]: at rest, the identity, `[1.0, 1.0, 1.0,
@@ -930,6 +946,9 @@ impl Behaviour {
                     TangentOperator::Secant => 2.0,
                     TangentOperator::Tangent => 3.0,
                     TangentOperator::ConsistentTangent => 4.0,
+                    TangentOperator::PredictionElastic => -1.0,
+                    TangentOperator::PredictionSecant => -2.0,
+                    TangentOperator::PredictionTangent => -3.0,
                 };
                 k
             }

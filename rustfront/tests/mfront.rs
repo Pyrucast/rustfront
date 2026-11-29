@@ -314,6 +314,62 @@ fn uniaxial_strain_gives_the_elastic_stress_and_tangent() {
 }
 
 #[test]
+fn prediction_operators_integrate_nothing() {
+    let predict = |name: &str| {
+        let behaviour = load(name, Hypothesis::Tridimensional, &Settings::default()).unwrap();
+        let d = behaviour.description();
+        // Values that an integration would overwrite.
+        let (g0, g1) = (vec![0.0; d.gradients.size], vec![1e-3; d.gradients.size]);
+        let forces0 = vec![0.0; d.thermodynamic_forces.size];
+        let mut forces1 = vec![7.0; d.thermodynamic_forces.size];
+        let isv0 = vec![0.0; d.internal_state_variables.size];
+        let mut isv1 = vec![7.0; d.internal_state_variables.size];
+        let material = [YOUNG, POISSON, 240.0];
+        let material = &material[..d.material_properties.size];
+        let s0 = InitialState {
+            gradients: &g0,
+            thermodynamic_forces: &forces0,
+            material_properties: material,
+            internal_state_variables: &isv0,
+            external_state_variables: &TEMPERATURE,
+            stored_energy: 3.0,
+            dissipated_energy: 4.0,
+        };
+        let mut s1 = FinalState {
+            gradients: &g1,
+            thermodynamic_forces: &mut forces1,
+            material_properties: material,
+            internal_state_variables: &mut isv1,
+            external_state_variables: &TEMPERATURE,
+        };
+        let step = TimeStep {
+            dt: 1.0,
+            max_scaling_factor: 1.0,
+        };
+        let mut k = vec![0.0; d.tangent_operator_size];
+        let prediction = Some((TangentOperator::PredictionElastic, k.as_mut_slice()));
+        let outcome = behaviour.integrate(step, &s0, &mut s1, prediction);
+        (outcome, forces1, isv1, k)
+    };
+    let (outcome, forces1, isv1, k) = predict("Elasticity");
+    let integration = outcome.unwrap();
+    assert_eq!(
+        (integration.stored_energy, integration.dissipated_energy),
+        (3.0, 4.0)
+    );
+    assert!(forces1.iter().chain(&isv1).all(|v| *v == 7.0));
+    assert_close(k[0], LAMBDA + 2.0 * MU);
+    assert_close(k[1], LAMBDA);
+    assert_close(k[3 * 6 + 3], 2.0 * MU);
+    // A behaviour without a prediction operator fails.
+    let (outcome, ..) = predict("GeneralElasticity");
+    assert!(
+        matches!(outcome, Err(Error::IntegrationFailed { .. })),
+        "{outcome:?}"
+    );
+}
+
+#[test]
 fn shear_components_carry_a_square_root_of_two() {
     // A pure shear ε_xy = γ/2: TFEL stores √2·ε_xy.
     let e = 1e-3;

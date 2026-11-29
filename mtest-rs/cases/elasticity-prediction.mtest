@@ -1,0 +1,15 @@
+// The elasticity test behaviour heated by 200 K and pulled, each step
+// started from the state its prediction operator, the elastic stiffness,
+// predicts: with the increment of the thermal strain, the prediction is
+// exact, and the first iteration converges.
+@OutputFilePrecision 14;
+@PredictionPolicy 'ElasticPrediction';
+@Behaviour<generic> 'src/libBehaviour.so' 'Elasticity';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'ThermalExpansion' 1.2e-5;
+@Real 'ThermalExpansionReferenceTemperature' 293.15;
+@ExternalStateVariable 'Temperature' {0:293.15, 1:493.15};
+@ImposedStrain 'EXX' {0:0, 1:1e-3};
+@ImposedStress 'SYY' {0:0, 1:20e6};
+@Times {0, 1 in 5};
