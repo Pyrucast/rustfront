@@ -43,9 +43,9 @@ shared version, dependencies and lints), the shared configuration
 - `scripts/`: `check.sh` (the checks of the CI), `try.sh` (mtest-rs against
   MTest, on the cases of `mtest-rs/cases` and the reference files `*.ref`
   their `@Test<file>` read), `compare.py`, `install-tfel.sh`,
-  `tfel-suite.py` (mtest-rs against MTest on the tests of TFEL's generic
-  interface, read from a checkout of the TFEL sources: nothing of TFEL is
-  copied here).
+  `tfel-suite.py` (mtest-rs against MTest on TFEL's MTest tests, those of
+  the other interfaces ported to the generic one, read from a checkout of
+  the TFEL sources: nothing of TFEL is copied here).
 
 The licence files of each crate are links to those of the root.
 

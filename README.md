@@ -50,28 +50,68 @@ such an MTest, the finite strain cases agree in results, not in iterations,
 and the two cases it gets wrong are compared with its results on the same
 tests written otherwise.
 
-`scripts/tfel-suite.py <TFEL sources>` goes further: it compiles the test
-behaviours of TFEL's generic interface from a checkout of the TFEL sources
-(the version of the TFEL in the `PATH`), runs each of their MTest tests with
-MTest and with mtest-rs, with the options CMake gives MTest, and reports
-which ones agree, and why mtest-rs fails on the others. Everything it writes
-goes to `target/tfel-suite`.
+`scripts/tfel-suite.py <TFEL sources>` goes further: it runs TFEL's own
+MTest tests, read from a checkout of the TFEL sources (the version of the
+TFEL in the `PATH`), with MTest and with mtest-rs, with the options CMake
+gives MTest, and reports which ones agree, and why mtest-rs fails on the
+others. It compiles their behaviours and material properties with the
+`generic` interface. The tests written for the other interfaces of MFront
+(Cast3M, code_aster, Abaqus, Ansys, CalculiX, Cyrano, DIANA FEA, and those
+of MTest's acceleration algorithms, written for Cast3M) are ported to it:
+the behaviour is called by its generic name, the material properties the
+interface adds become evolutions, and the default stiffness MTest gives that
+interface is kept. MTest runs the same ports as mtest-rs: a port MTest
+fails is set aside. Everything it writes goes to `target/tfel-suite`.
 
-With TFEL 5.1.0, `rustfront` loads the 154 behaviours. The 230 tests make
-1209 cases, each finite strain test being run with the 12 combinations of a
-stress measure and a tangent operator, and mtest-rs runs all of them. On
-every case MTest runs, mtest-rs passes the checks of the test (`@Test`), as
-MTest does, and writes the same JUnit report; their results compare so:
+With TFEL 5.1.0, `rustfront` loads the 187 behaviours and 54 material
+properties. The 2632 tests make 3611 cases, each finite strain test of the
+generic interface being run with the 12 combinations of a stress measure and
+a tangent operator. Wherever both run a test, mtest-rs and MTest write the
+same JUnit report; their results compare so:
 
-| Outcome                                                                       | Cases |
-|-------------------------------------------------------------------------------|------:|
-| mtest-rs and MTest agree to 1e-12                                             |  1065 |
-| agree to 1e-9: round-off amplified by a numerical Jacobian or by acceleration |    43 |
-| agree to 1e-12, but for zeros of round-off: free stresses of a test in MPa    |     1 |
-| both fail, as the test expects                                                |    10 |
-| differ: the two finite strain mistakes of MTest 5.1                           |    88 |
-| differ: round-off amplified by 37 to 45 accelerated iterations per step       |     1 |
-| MTest crashes                                                                 |     1 |
+| Outcome                                                         | generic | Cast3M | other interfaces | accelerations |
+|-----------------------------------------------------------------|--------:|-------:|-----------------:|--------------:|
+| mtest-rs and MTest agree to 1e-12                               |    1066 |    356 |              599 |           130 |
+| agree to 1e-9: round-off amplified (numerical Jacobian, accelerations) | 43 |  23 |               26 |             4 |
+| agree to 1e-12, but for zeros of round-off: free stresses in MPa |      1 |      0 |                0 |             0 |
+| both fail, as the test expects                                  |      10 |     11 |               34 |             0 |
+| differ: finite strain mistakes of MTest 5.1, round-off          |      89 |     14 |               21 |             2 |
+| mtest-rs fails: a feature it lacks                              |       0 |     16 |               20 |           736 |
+| mtest-rs fails a check of the test: finite strain, see below    |       0 |      1 |                0 |             0 |
+| a port MTest fails                                              |       0 |     23 |               22 |           137 |
+| not portable                                                    |       0 |     57 |                0 |           170 |
+
+mtest-rs lacks, for now: twelve of the thirteen acceleration algorithms of
+MTest (732 cases), the `LogarithmicStrain1D` behaviour wrapper (20),
+functions of two arguments in formulas (`min`, `max`: 8), material
+properties as evolutions in formulas (6), tensorial external state variables
+(4), the initial value of a whole array of internal state variables (1), and
+`@CompareToNumericalTangentOperator` (1).
+
+A test is not portable when its behaviour uses one of the finite strain
+strategies of the Cast3M interface (175 cases), when the generic behaviour
+is not compiled for its hypothesis, plane stress that the Cast3M interface
+handles itself (49), or when it needs an environment variable of that
+interface (3). MTest fails 182 ports: in 113, the behaviour computes no
+stiffness operator at all, MTest computing the elastic stiffness from the
+material properties for the Cast3M interface only; 30 rest on the
+sub-stepping of the Cast3M interface, 12 on the kinematics of Abaqus/Explicit
+or Cyrano (strain components, small or finite strain keywords), 10 on the
+material property of thermal expansion the Cast3M interface adds to a finite
+strain behaviour; 4 do not converge, 11 fail a check of the test, and 2,
+tests of an interface's policy for out of bounds values, do not fail.
+
+Of the 126 cases which differ, 116 are finite strain ones: the 88 cases of
+the generic interface and 28 ports, with loose criteria that MTest 5.1's
+residual makes stop elsewhere; with tight criteria, both agree to 1e-9. The
+others are round-off: GursonTvergaardNeedlemanPlasticFlow, which has a
+numerical Jacobian, and UnilateralMazars, a damage behaviour (7 cases, with
+the same iterations at every step), and three cases with tens of
+accelerated iterations per step. In castem's
+mieheapellambrechtlogarithmicstrainnortoncreep-uniaxialloading-3-3D, finite
+strain with a stress criterion of 3.5e3, mtest-rs stops elsewhere and misses
+one check of the test by 4%; with tight criteria, both pass and agree to
+1e-9.
 
 MTest is compiled with `-march=native`, so its products may be fused:
 mtest-rs, which follows its algorithm, cannot follow its round-off bit for

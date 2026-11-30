@@ -186,8 +186,10 @@ The same as MTest's default one, so that both give the same results:
 
 On the cases of `cases/`, the results of mtest-rs and MTest 5.1.0 agree to
 1e-12 relative, both make the same number of iterations at every step,
-finite strain aside (see above), and write the same JUnit report. `scripts/tfel-suite.py`, at the root of the
-repository, compares them on the tests of TFEL's generic interface.
+finite strain aside (see above), and write the same JUnit report.
+`scripts/tfel-suite.py`, at the root of the repository, compares them on
+TFEL's own MTest tests, those of the other interfaces ported to the generic
+one.
 
 ## License
 
