@@ -27,6 +27,9 @@ fi
 rm -rf "$work"
 mkdir -p "$work"
 cd "$work"
+# The files of reference values the cases read, from the directory where they
+# run.
+cp "$root"/mtest-rs/cases/*.ref .
 
 echo "== Compiling the test behaviours with mfront"
 if ! mfront --obuild --interface=generic "$root"/rustfront/tests/behaviours/*.mfront > mfront.log 2>&1; then
@@ -70,17 +73,25 @@ for case in "$root"/mtest-rs/cases/*.mtest; do
         echo "MTest $tfel_version gets this case wrong: compared with its results on ${old_mtest_reference[$name]}"
     fi
     cp "$reference" "$name.mtest"
-    if ! mtest "$name.mtest" > "$name.mtest.log" 2>&1; then
+    # Both fail when a check of @Test fails.
+    if ! mtest --xml-output "$name.mtest" > "$name.mtest.log" 2>&1; then
         echo "mtest failed, see $work/$name.mtest.log"
         failed+=("$name")
         continue
     fi
-    if ! "$mtest_rs" "$case" --output "$name-rs.res" > "$name.mtest-rs.log" 2>&1; then
+    mv "$name.xml" "$name-mtest.xml"
+    if ! "$mtest_rs" --xml-output "$case" --output "$name-rs.res" > "$name.mtest-rs.log" 2>&1; then
         echo "mtest-rs failed, see $work/$name.mtest-rs.log"
         failed+=("$name")
         continue
     fi
     if ! python3 "$root/scripts/compare.py" "$name.res" "$name-rs.res"; then
+        failed+=("$name")
+        continue
+    fi
+    # The same JUnit reports, but for the time each test took.
+    if ! diff <(sed 's/ time="[^"]*"//' "$name-mtest.xml") <(sed 's/ time="[^"]*"//' "$name.xml"); then
+        echo "the reports of MTest ($name-mtest.xml) and mtest-rs ($name.xml) differ"
         failed+=("$name")
         continue
     fi
@@ -101,6 +112,25 @@ for case in "$root"/mtest-rs/cases/*.mtest; do
         failed+=("$name")
     fi
 done
+
+echo
+echo "== A check of @Test that fails: MTest and mtest-rs fail alike"
+sed "s/'YoungModulus\*1e-3\*t'/'1.01*YoungModulus*1e-3*t'/" \
+    "$root/mtest-rs/cases/elasticity-tension.mtest" > failing-check.mtest
+grep -q "'1.01\*YoungModulus" failing-check.mtest
+mtest --xml-output failing-check.mtest > failing-check.mtest.log 2>&1 && mtest_status=0 || mtest_status=$?
+mv failing-check.xml failing-check-mtest.xml
+"$mtest_rs" --xml-output failing-check.mtest --output failing-check-rs.res \
+    > failing-check.mtest-rs.log 2>&1 && rs_status=0 || rs_status=$?
+if [ "$mtest_status" != 1 ] || [ "$rs_status" != 1 ]; then
+    echo "exit codes: MTest $mtest_status, mtest-rs $rs_status, both expected to be 1"
+    failed+=(failing-check)
+elif ! diff <(sed 's/ time="[^"]*"//' failing-check-mtest.xml) <(sed 's/ time="[^"]*"//' failing-check.xml); then
+    echo "the reports of MTest and mtest-rs differ"
+    failed+=(failing-check)
+else
+    echo "both fail, with the same report"
+fi
 
 echo
 if [ "${#failed[@]}" = 0 ]; then

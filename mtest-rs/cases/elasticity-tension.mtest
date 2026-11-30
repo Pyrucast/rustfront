@@ -10,3 +10,10 @@
 @ExternalStateVariable 'Temperature' {0:293.15, 1:400};
 @ImposedStrain 'EXX' {0:0, 1:1e-3};
 @Times {0, 1 in 10};
+// MTest's checks of the results, after each step: analytical ones, and
+// against the values of a file, there the stress in MPa.
+@Test<function> {'EXX':'1e-3*t', 'EYY':'-0.3e-3*t', 'EZZ':'-0.3e-3*t'} 1e-15;
+@Test<function> 'SXX' 'YoungModulus*1e-3*t' 1e-3;
+@Test<function> 'Temperature' '293.15+(400-293.15)*t' 1e-10;
+@Test<file> 'elasticity-tension.ref' 'EXX' 2 1e-15;
+@Test<file> 'elasticity-tension.ref' {'SXX':'$3*1e6'} 1e-3;

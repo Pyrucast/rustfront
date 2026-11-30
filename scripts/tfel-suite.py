@@ -10,12 +10,14 @@ mfront/tests/behaviours/generic/CMakeLists.txt: the behaviours of the library
 MFrontGenericBehaviours, compiled here with mfront, and the tests
 test_generic and test_generic_fs, one .mtest file each. Every test, and a
 finite strain one for every stress measure and tangent operator, is run by
-MTest and by mtest-rs once its placeholders (@library@, ...) are replaced
-and its results asked with 14 digits, then the two result files are compared
-by compare.py, the differences below 1e-20 taken as round-off of zeros: to
-1e-12 relative, to 1e-9 for the behaviours whose numerical Jacobian
-amplifies the round-off, and to 1e-12 but for columns zero to 1e-12 in both
-for the tests whose units leave a larger round-off on zeros.
+MTest and by mtest-rs with the options CMake gives MTest: its placeholders
+(@library@, ...) on the command line, and its JUnit report. Both must pass
+the checks of the test (@Test); its results are asked with 14 digits, the
+two result files compared by compare.py, the differences below 1e-20 taken
+as round-off of zeros: to 1e-12 relative, to 1e-9 for the behaviours whose
+numerical Jacobian amplifies the round-off, and to 1e-12 but for columns zero
+to 1e-12 in both for the tests whose units leave a larger round-off on zeros.
+The two reports are compared too.
 
 Nothing of TFEL is copied into the repository: everything is written in the
 work directory, target/tfel-suite by default. report.txt there gives the
@@ -115,11 +117,14 @@ def run(case, test, finite_strain, reference, will_fail):
     missing = sorted(set(re.findall(r"@[a-z_0-9]+@", text)) - substitutions.keys())
     if missing:
         return "not run", f"needs {', '.join(missing)}"
-    for placeholder, value in substitutions.items():
-        text = text.replace(placeholder, value)
-    # 6 digits by default: too few to compare to round-off.
+    # As CMake gives them, and the JUnit report asked.
+    options = ["--verbose=level0", "--xml-output=true"]
+    options += [f"--{placeholder}={value}" for placeholder, value in substitutions.items()]
+    # 6 digits by default: too few to compare to round-off. A command before
+    # the file.
     if "@OutputFilePrecision" not in text:
-        text = "@OutputFilePrecision 14;\n" + text
+        options.append("--@OutputFilePrecision=14")
+    # The file under the name of the case, which names its results.
     (cases / f"{case}.mtest").write_text(text)
 
     def execute(command):
@@ -129,14 +134,26 @@ def run(case, test, finite_strain, reference, will_fail):
         except subprocess.TimeoutExpired:
             return None, "timeout"
 
-    mtest, _ = execute(["mtest", "--verbose=level0", f"{case}.mtest"])
-    rs, message = execute([str(mtest_rs), f"{case}.mtest", "--output", f"{case}-rs.res"])
+    # Both write their report in the same file.
+    report = cases / f"{case}.xml"
+    report.unlink(missing_ok=True)
+    mtest, _ = execute(["mtest", *options, f"{case}.mtest"])
+    reports = []
+    if report.exists():
+        reports.append(re.sub(r' time="[^"]*"', "", report.read_text()))
+        report.rename(cases / f"{case}-mtest.xml")
+    rs, message = execute([str(mtest_rs), *options, f"{case}.mtest", "--output", f"{case}-rs.res"])
+    if report.exists():
+        reports.append(re.sub(r' time="[^"]*"', "", report.read_text()))
     if will_fail:
         return "expected to fail", "mtest-rs fails too" if rs != 0 else "mtest-rs succeeds"
     if mtest != 0:
         return "MTest fails", "timeout" if mtest is None else f"exit {mtest}"
     if rs != 0:
-        return "mtest-rs fails", message
+        return "mtest-rs fails @Test" if "checks of `@Test` failed" in message else "mtest-rs fails", message
+    if len(reports) != 2 or reports[0] != reports[1]:
+        return "reports differ", ""
+    # Both pass the checks of the test from now on.
     # A behaviour with a numerical Jacobian amplifies the round-off. A test
     # in other units than SI (stresses in MPa) leaves zeros, such as free
     # stresses, at a round-off above 1e-20: agreeing columns but those, zero
@@ -172,7 +189,7 @@ kinds = collections.Counter(kind for kind, _ in outcomes)
 # Why mtest-rs fails, without what changes from one case to another.
 reasons = collections.Counter()
 for kind, message in outcomes:
-    if kind == "mtest-rs fails":
+    if kind in ("mtest-rs fails", "mtest-rs fails @Test"):
         for pattern, replacement in [
             (r"^mtest-rs: ", ""),
             (r"^\S+\.mtest: ", ""),

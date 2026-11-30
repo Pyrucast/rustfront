@@ -1,0 +1,13 @@
+// The same creep as norton-sub-steps, the results written after every step
+// that converged, sub-steps included: `@OutputFrequency 'EveryPeriod'`.
+@OutputFilePrecision 14;
+@Behaviour<generic> 'src/libBehaviour.so' 'Norton';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'NortonCoefficient' 5e-69;
+@MaterialProperty<constant> 'NortonExponent' 8.2;
+@ExternalStateVariable 'Temperature' 293.15;
+@ImposedStress 'SXX' {0:0, 1:60e6};
+@Times {0, 1, 100 in 2};
+@MaximumNumberOfIterations 5;
+@OutputFrequency 'EveryPeriod';

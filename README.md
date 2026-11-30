@@ -39,8 +39,10 @@ With `mfront`, `mtest` and `tfel-config` (TFEL 5.1.0 or later), `cargo` and
 The script compiles the test behaviours of `rustfront/tests/behaviours`,
 runs the minimal example, then runs every case of `mtest-rs/cases` with
 MTest and with mtest-rs, compares the two result files column by column
-with `scripts/compare.py`, and checks that both make the same number of
-Newton iterations at every step. Everything it writes goes to `target/try`.
+with `scripts/compare.py`, and their JUnit reports, checks that both make
+the same number of Newton iterations at every step, and that both fail alike
+on a check of `@Test` made wrong on purpose. Everything it writes goes to
+`target/try`.
 
 The MTest of TFEL 5.1 and before has two mistakes in finite strain, fixed in
 TFEL's master branch, which mtest-rs follows (see `mtest-rs/README.md`): with
@@ -51,12 +53,15 @@ tests written otherwise.
 `scripts/tfel-suite.py <TFEL sources>` goes further: it compiles the test
 behaviours of TFEL's generic interface from a checkout of the TFEL sources
 (the version of the TFEL in the `PATH`), runs each of their MTest tests with
-MTest and with mtest-rs, and reports which ones agree, and why mtest-rs fails
-on the others. Everything it writes goes to `target/tfel-suite`.
+MTest and with mtest-rs, with the options CMake gives MTest, and reports
+which ones agree, and why mtest-rs fails on the others. Everything it writes
+goes to `target/tfel-suite`.
 
 With TFEL 5.1.0, `rustfront` loads the 154 behaviours. The 230 tests make
 1209 cases, each finite strain test being run with the 12 combinations of a
-stress measure and a tangent operator, and mtest-rs runs all of them:
+stress measure and a tangent operator, and mtest-rs runs all of them. On
+every case MTest runs, mtest-rs passes the checks of the test (`@Test`), as
+MTest does, and writes the same JUnit report; their results compare so:
 
 | Outcome                                                                       | Cases |
 |-------------------------------------------------------------------------------|------:|

@@ -2,10 +2,11 @@
 //! `'1.e-3*t'`, `'s0*sin(t/900.)'`, and the evolutions themselves.
 //!
 //! Numbers, `t`, the names of evolutions (declared by `@Real`, `@Evolution`,
-//! and the material properties and external state variables), the operators
-//! `+ - * /` and `^` (or `**`) for the power, parentheses, and the functions
-//! of [`FUNCTIONS`]. As in MTest, the names are those of the whole file: they
-//! are replaced by their evolutions once it is read, by
+//! the material properties, the external state variables and the imposed
+//! components) or of the columns of a file (`$2`, in `@Test<file>`), the
+//! operators `+ - * /` and `^` (or `**`) for the power, parentheses, and the
+//! functions of [`FUNCTIONS`]. As in MTest, the names are those of the whole
+//! file: they are replaced by their evolutions once it is read, by
 //! [`Expression::resolve`].
 
 /// A function of one variable.
@@ -174,8 +175,9 @@ impl Expression {
                     .parse()
                     .map_err(|_| format!("`{number}` is not a number"))?;
                 tokens.push(Token::Number(value));
-            } else if c.is_alphabetic() || c == '_' {
+            } else if c.is_alphabetic() || c == '_' || c == '$' {
                 let start = i;
+                i += 1;
                 while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                     i += 1;
                 }
@@ -290,6 +292,7 @@ mod tests {
             ("ν".to_owned(), Expression::Number(0.3)),
             ("Tʳᵉᶠ".to_owned(), Expression::Number(20.0)),
             ("Cₑ".to_owned(), Expression::Number(2.0)),
+            ("$2".to_owned(), Expression::Number(4.0)),
         ];
         for (text, t, expected) in [
             ("1.e-3*t", 2.0, 2e-3),
@@ -307,6 +310,7 @@ mod tests {
             ("sqrt(t)*2E2", 4.0, 400.0),
             ("2 ⋅ (1 + s0) ⋅ t", 0.5, 3.0),
             ("ν ⋅ Tʳᵉᶠ / Cₑ", 0.0, 3.0),
+            ("$2*1e6", 0.0, 4e6),
         ] {
             let e = Expression::parse(text)
                 .unwrap()

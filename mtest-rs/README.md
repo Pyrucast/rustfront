@@ -11,16 +11,34 @@ file.
 > It copies no code of MTest: it follows MTest's algorithm, as MTest's
 > documentation, source and observed behaviour describe it.
 
-It reads the same input files as MTest and writes result files with the same
-columns, so that both can be compared: see `scripts/try.sh` and
-`scripts/compare.py` at the root of the repository.
+It reads the same input files as MTest, takes the same options, writes
+result files with the same columns and the same JUnit reports, and fails as
+MTest when a check of the test (`@Test`) fails, so that both can be compared,
+and one used for the other: see `scripts/try.sh` and `scripts/compare.py` at
+the root of the repository.
 
 ## Usage
 
 ```bash
 mtest-rs tension.mtest                       # writes tension.res
 mtest-rs tension.mtest --output other.res
+mtest-rs --verbose=level0 --xml-output --@library@='"src/libBehaviour.so"' a.mtest b.mtest
 ```
+
+The options are MTest's:
+
+| Option | |
+|---|---|
+| `--verbose[=level]` | `quiet` or `level0`: no message for each step |
+| `--result-file-output[=true\|false]` | `<name>.res`, true by default; `@OutputFile` writes anyway |
+| `--xml-output[=true\|false]` | the JUnit report of the checks, in `<name>.xml` or `@XMLOutputFile`, false by default |
+| `--@name@=value` | replaces `@name@` by `value` in the file, in strings too |
+| `--@Keyword=value` | the command `@Keyword value;` read before the file |
+| `--rounding-direction-mode=ToNearest` | the default rounding, the only one supported |
+
+and `--output <file.res>`, mtest-rs's own, for a single file. The exit code
+is 1 when a test fails, or a check of one: as MTest, mtest-rs then writes
+its results and its report all the same.
 
 ```cpp
 @ModellingHypothesis 'Tridimensional';
@@ -85,6 +103,10 @@ be imposed, usually all six off-diagonal components to zero.
 | `@Evolution[<evolution\|function>]` | a named evolution, usable in functions |
 | `@RotationMatrix[<Standard\|Euler\|Miller\|Direction>]` | the material frame of an orthotropic behaviour: `{{…}, {…}, {…}}` by rows, `{ψ, θ, φ}`, `{h, k, l}`, or `{x, y}` in 2D and `{{…}, {…}}` in 3D, the values possibly quoted expressions |
 | `@OutputFile`, `@OutputFilePrecision` | 6 digits by default |
+| `@OutputFrequency` | `'UserDefinedTimes'`, the default: the results at the times of `@Times`; `'EveryPeriod'`: after every step that converged, sub-steps included |
+| `@Test<function>` | `'EXX' 'f' ε`, or `{'EXX':'f', 'SXX':'g', …} ε`: after every step that converged, sub-steps included, the value of a component of the gradients or of the thermodynamic forces, of an internal state variable or one of its components (`ElasticStrainXX`), or of an external state variable, differs by ε at most from the function of `t` and of the evolutions |
+| `@Test<file>` | `'file' 'EXX' 2 ε`, or `{'EXX':2, 'SXX':'$3*1e6', …} ε`: the same, against a column of the file (numbered from 1), or a formula of its columns `$n` and of the constants declared before; its rows but the empty ones and the comments `#`, the first one for the initial state, then one per step |
+| `@XMLOutputFile` | the JUnit report, with `--xml-output` |
 | `@StrainEpsilon`, `@StressEpsilon` | `1e-12` and `1e-3` by default; also `@DeformationGradientEpsilon`, `@DrivingVariableEpsilon`, `@GradientEpsilon`, `@OpeningDisplacementEpsilon`, `@ThermodynamicForceEpsilon`, `@CohesiveForceEpsilon` |
 | `@MaximumNumberOfIterations`, `@MaximumNumberOfSubSteps` | `100` and `10` by default |
 | `@PredictionPolicy` | `'NoPrediction'` by default, `'LinearPrediction'`, or with the prediction operator of the behaviour `'ElasticPrediction'`, `'SecantOperatorPrediction'`, `'TangentOperatorPrediction'` (not for a finite strain behaviour) |
@@ -93,15 +115,15 @@ be imposed, usually all six off-diagonal components to zero.
 | `@AccelerationAlgorithmParameter`, `@CastemAccelerationTrigger`, `@CastemAccelerationPeriod` | `'AccelerationTrigger'`, 4 by default, at least 3, and `'AccelerationPeriod'`, 2 by default |
 | `@HandleThermalExpansion` | `true` by default, or `false` (see the algorithm) |
 | `@Author`, `@Date`, `@Description` | ignored |
-| `@Test`, `@XMLOutputFile` | read and ignored: no check of the results, no XML report |
 
 An evolution is a constant, a table `{t0:v0, t1:v1, …}` (linear in between,
 constant outside), or with `<function>` an expression of `t`: numbers, `t`,
 the names of evolutions, `+ - * / ^` (`⋅` for `*`, `**` for `^`), parentheses and `sin cos tan asin acos
 atan sinh cosh tanh asinh acosh atanh exp exp2 expm1 log ln log2 log10 log1p
 sqrt cbrt abs H` (`H` the Heaviside step). The names are those of the
-`@Real`, `@Evolution`, material properties and external state variables of
-the whole file, as in MTest. A value (a time, a component of a table, an
+`@Real`, `@Evolution`, material properties, external state variables and
+imposed components (`EXX` for `@ImposedStrain 'EXX'`) of the whole file, as
+in MTest. A value (a time, a component of a table, an
 initial value) may be a quoted expression of the constant evolutions
 declared before it.
 
@@ -116,10 +138,11 @@ declared before it.
   for an orthotropic behaviour computing a Piola-Kirchhoff stress, it
   converts that stress to the Cauchy one with the deformation gradient of the
   global frame instead of the material one.
-- No `@Test` (comparison with reference values), no JUnit report, no
-  acceleration algorithm but Cast3M's, no pipe tests, no behaviour wrapper
-  but the small strain tridimensional one, and no prediction operator for a
-  finite strain behaviour.
+- No acceleration algorithm but Cast3M's, no pipe tests, no behaviour
+  wrapper but the small strain tridimensional one, no prediction operator
+  for a finite strain behaviour, no rounding mode but the default one.
+- Its messages: those of a failed check and of a JUnit report are MTest's,
+  the others its own.
 
 ## Algorithm
 
@@ -162,8 +185,8 @@ The same as MTest's default one, so that both give the same results:
   in the material frame.
 
 On the cases of `cases/`, the results of mtest-rs and MTest 5.1.0 agree to
-1e-12 relative, and both make the same number of iterations at every step,
-finite strain aside (see above). `scripts/tfel-suite.py`, at the root of the
+1e-12 relative, both make the same number of iterations at every step,
+finite strain aside (see above), and write the same JUnit report. `scripts/tfel-suite.py`, at the root of the
 repository, compares them on the tests of TFEL's generic interface.
 
 ## License

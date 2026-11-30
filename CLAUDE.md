@@ -41,9 +41,11 @@ shared version, dependencies and lints), the shared configuration
 - `README.md`: the page of the repository: the two crates, the comparison
   with MTest, the release.
 - `scripts/`: `check.sh` (the checks of the CI), `try.sh` (mtest-rs against
-  MTest), `compare.py`, `install-tfel.sh`, `tfel-suite.py` (mtest-rs against
-  MTest on the tests of TFEL's generic interface, read from a checkout of the
-  TFEL sources: nothing of TFEL is copied here).
+  MTest, on the cases of `mtest-rs/cases` and the reference files `*.ref`
+  their `@Test<file>` read), `compare.py`, `install-tfel.sh`,
+  `tfel-suite.py` (mtest-rs against MTest on the tests of TFEL's generic
+  interface, read from a checkout of the TFEL sources: nothing of TFEL is
+  copied here).
 
 The licence files of each crate are links to those of the root.
 

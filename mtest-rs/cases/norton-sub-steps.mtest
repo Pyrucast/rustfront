@@ -1,0 +1,18 @@
+// Creep of the Norton test behaviour in steps too long for five Newton
+// iterations: each one is halved until it converges, then kept halved up to
+// the next time of @Times. As in MTest, the results are written at the times
+// of @Times only.
+@OutputFilePrecision 14;
+@Behaviour<generic> 'src/libBehaviour.so' 'Norton';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'NortonCoefficient' 5e-69;
+@MaterialProperty<constant> 'NortonExponent' 8.2;
+@ExternalStateVariable 'Temperature' 293.15;
+@ImposedStress 'SXX' {0:0, 1:60e6};
+@Times {0, 1, 100 in 2};
+@MaximumNumberOfIterations 5;
+// MTest checks at every step, sub-steps included: the imposed stress, and
+// the viscoplastic strain, which stays below 1e-2.
+@Test<function> 'SXX' '60e6*(t+(1-t)*H(t-1))' 1e-3;
+@Test<function> {'EquivalentViscoplasticStrain':'0'} 1e-2;

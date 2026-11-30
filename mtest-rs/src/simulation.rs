@@ -9,20 +9,31 @@ use rustfront::{
 };
 
 use crate::finite_strain;
-use crate::input::{Evolution, Imposed, Prediction, Test};
+use crate::input::{Evolution, Expected, Imposed, Prediction, Test};
+
+/// What a test gives.
+pub struct Results {
+    /// The description of each column of the output file, the time aside,
+    /// as MTest writes it.
+    pub columns: Vec<String>,
+    /// The rows of the output file: the time, the gradients (the strain, the
+    /// deformation gradient, …), the thermodynamic forces (the stress, …),
+    /// the internal state variables, the stored and dissipated energies, at
+    /// the initial time then at each time of `@Times`.
+    pub rows: Vec<Vec<f64>>,
+    /// The outcome of each check of `@Test`, with MTest's messages: the
+    /// message of its success, or those of its failures.
+    pub checks: Vec<Result<String, Vec<String>>>,
+}
 
 /// Runs the test, the material properties `laws` loaded from the libraries
-/// the file names. The result is the description of each column of the
-/// output file, the time aside, as MTest writes it, and its rows: the time,
-/// the gradients (the strain, the deformation gradient, …), the
-/// thermodynamic forces (the stress, …), the internal state variables, the
-/// stored and dissipated energies, at the initial time then at the end of
-/// each step.
+/// the file names; `quiet` leaves out the messages of each step.
 pub fn run(
     test: &Test,
     behaviour: &Behaviour,
     laws: &[(String, MaterialProperty)],
-) -> Result<(Vec<String>, Vec<Vec<f64>>), String> {
+    quiet: bool,
+) -> Result<Results, String> {
     let d = behaviour.description();
     // A finite strain behaviour is loaded with the Cauchy stress and its
     // derivative with respect to the deformation gradient, or converted to
@@ -183,11 +194,16 @@ pub fn run(
             columns.push(format!("{}th component of the {quantity} ({name})", i + 1));
         }
     }
+    // The variables `@Test` may check, as MTest finds them: the components
+    // of the gradients and of the thermodynamic forces, those of the
+    // internal state variables, then the external state variables.
+    let mut checked: Vec<String> = gradients.iter().chain(&forces).cloned().collect();
     // The internal state variables, and where each starts and how many
     // components it has, by name, as the test gives their initial values.
     let mut internal = Vec::new();
     for v in &d.internal_state_variables.list {
         let names = components(&v.name, v.variable_type, d.hypothesis);
+        checked.extend(names.iter().cloned());
         if test.tridimensional_wrapper {
             internal.extend(
                 names
@@ -243,7 +259,32 @@ pub fn run(
             given(&v.name)
                 .ok_or_else(|| format!("the external state variable `{}` is not given", v.name))?,
         );
+        checked.push(v.name.clone());
     }
+    // Where the value of each check sits among them, and the kind of the
+    // check, as MTest names it in its messages.
+    let checks = test
+        .checks
+        .iter()
+        .map(|check| {
+            let index = checked
+                .iter()
+                .position(|n| *n == check.variable)
+                .ok_or_else(|| {
+                    format!(
+                        "`@Test`: `{}` is not a variable of `{}`: {}",
+                        check.variable,
+                        d.name,
+                        checked.join(", ")
+                    )
+                })?;
+            let kind = match check.expected {
+                Expected::Function(_) => "AnalyticalTest",
+                Expected::Rows(_) => "ReferenceFileComparisonTest",
+            };
+            Ok((index, kind))
+        })
+        .collect::<Result<Vec<(usize, &str)>, String>>()?;
 
     // The material properties, in the order of the behaviour: an evolution,
     // or a material property evaluated, as MTest does with the policy None,
@@ -505,6 +546,33 @@ pub fn run(
     // operator it assembles, and keeps that factor for the whole test.
     let mut normalisation: Option<f64> = None;
     let mut rows = Vec::new();
+    // The failures of each check, and the number of the step, from 1, as
+    // MTest counts the steps that converged.
+    let mut failures = vec![Vec::new(); checks.len()];
+    let mut period = 1;
+    // A value as C++ streams write it by default, as in MTest's messages:
+    // six significant digits, with an exponent below 1e-4 and from 1e6.
+    let general = |v: f64| -> String {
+        let scientific = format!("{v:.5e}");
+        let Some((mantissa, exponent)) = scientific.split_once('e') else {
+            return scientific;
+        };
+        let exponent: i32 = exponent.parse().expect("Rust writes an integer exponent");
+        // The zeros after the decimal point, which C++ leaves out.
+        let trim = |s: &str| {
+            if s.contains('.') {
+                s.trim_end_matches('0').trim_end_matches('.').to_owned()
+            } else {
+                s.to_owned()
+            }
+        };
+        if (-4..6).contains(&exponent) {
+            trim(&format!("{v:.*}", (5 - exponent).unsigned_abs() as usize))
+        } else {
+            let sign = if exponent < 0 { '-' } else { '+' };
+            format!("{}e{sign}{:02}", trim(mantissa), exponent.abs())
+        }
+    };
     // The current time, the index of the next time of `@Times`, the current
     // step: halved on failure and kept afterwards, as MTest does, until the
     // next time of `@Times`.
@@ -512,8 +580,10 @@ pub fn run(
     let mut next = 1;
     let mut dt = test.times[1] - t;
     let mut sub_steps = 0;
-    // Whether the last attempt moved the state forward, to be written.
-    let mut advanced = true;
+    // Whether to write the state: at the first time, then at each time of
+    // `@Times`, as MTest by default, or after every step that converged with
+    // `@OutputFrequency 'EveryPeriod'`.
+    let mut write = true;
     // The unknowns at the beginning of the last step that converged, and its
     // length: none before the first one.
     let mut previous: Option<(Vec<f64>, f64)> = None;
@@ -527,7 +597,7 @@ pub fn run(
     ];
     let mut residuals = accelerated.clone();
     loop {
-        if advanced {
+        if write {
             let mut row = vec![t];
             row.extend(&u0[..n]);
             row.extend(&stress0);
@@ -536,7 +606,27 @@ pub fn run(
             rows.push(row);
         }
         if next == test.times.len() {
-            return Ok((columns, rows));
+            let checks = failures
+                .into_iter()
+                .zip(test.checks.iter().zip(&checks))
+                .map(|(failures, (check, (_, kind)))| {
+                    if failures.is_empty() {
+                        Ok(format!(
+                            "{kind}::check : comparison for variable '{}' was successfull for \
+                             all times (criterion '{}')",
+                            check.variable,
+                            general(check.criterion)
+                        ))
+                    } else {
+                        Err(failures)
+                    }
+                })
+                .collect();
+            return Ok(Results {
+                columns,
+                rows,
+                checks,
+            });
         }
         let end = test.times[next];
         let target = (t + dt).min(end);
@@ -856,17 +946,58 @@ pub fn run(
         };
         match outcome {
             Ok(energies) => {
-                advanced = true;
-                if unknowns == 0 {
-                    println!("from {t} to {target}: integrated");
-                } else {
-                    println!("from {t} to {target}: {iterations} iteration(s)");
+                write = test.output_every_period;
+                if !quiet {
+                    let done = if unknowns == 0 {
+                        "integrated".to_owned()
+                    } else {
+                        format!("{iterations} iteration(s)")
+                    };
+                    println!("from {t} to {target}: {done}");
                 }
                 previous = Some((u0, target - t));
                 (u0, stress0, isv0) = (u1, stress1, isv1);
                 (stored_energy, dissipated_energy) = energies;
+                // The checks, at the end of the step, as MTest: an absolute
+                // difference.
+                let values = [&u0[..n], &stress0[..], &isv0[..], &external1[..]].concat();
+                for ((check, &(index, kind)), failures) in
+                    test.checks.iter().zip(&checks).zip(&mut failures)
+                {
+                    let value = values[index];
+                    let expected = match &check.expected {
+                        Expected::Function(function) => Some(function.value(target)),
+                        Expected::Rows(rows) => rows.get(period).copied(),
+                    };
+                    if !value.is_finite() || expected.is_some_and(|e| !e.is_finite()) {
+                        return Err(format!(
+                            "{kind}::check: invalid value of `{}` or of its expected value at {target}",
+                            check.variable
+                        ));
+                    }
+                    let detail = match expected {
+                        None => format!("reference value is not available for period  '{period}'"),
+                        Some(e) if (value - e).abs() > check.criterion => format!(
+                            "computed value: '{}', expected value: '{}', error: '{}', \
+                             criterion '{}'",
+                            general(value),
+                            general(e),
+                            general((value - e).abs()),
+                            general(check.criterion)
+                        ),
+                        Some(_) => continue,
+                    };
+                    failures.push(format!(
+                        "{kind}::check : comparison for variable '{}' failed for time '{}' \
+                         ({detail})",
+                        check.variable,
+                        general(target)
+                    ));
+                }
+                period += 1;
                 t = target;
                 if end - t <= 1e-12 * end.abs().max(1.0) {
+                    write = true;
                     t = end;
                     next += 1;
                     sub_steps = 0;
@@ -876,14 +1007,16 @@ pub fn run(
                 }
             }
             Err(e) => {
-                advanced = false;
+                write = false;
                 sub_steps += 1;
                 if sub_steps == test.maximum_sub_steps {
                     return Err(format!(
                         "from {t} to {target}: {e}, after {sub_steps} sub-steps"
                     ));
                 }
-                println!("from {t} to {target}: {e}, halving the time step");
+                if !quiet {
+                    println!("from {t} to {target}: {e}, halving the time step");
+                }
                 dt /= 2.0;
             }
         }

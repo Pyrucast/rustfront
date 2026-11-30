@@ -30,6 +30,29 @@ pub enum Prediction {
     Operator(IntegrationType),
 }
 
+/// The values `@Test` expects for a variable.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expected {
+    /// `@Test<function>`: an expression of the time and of the evolutions,
+    /// at the end of each step.
+    Function(Expression),
+    /// `@Test<file>`: a column of a file, or a formula of its columns
+    /// (`'$2*1e6'`), one value per row: the row `n` for the end of the
+    /// `n`-th step that converged, the first one for the initial state.
+    Rows(Vec<f64>),
+}
+
+/// A check of `@Test`: after each step that converged, the value of the
+/// variable (a component of the gradients or of the thermodynamic forces,
+/// an internal state variable or a component of one, an external state
+/// variable) differs from the expected one by `criterion` at most.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    pub variable: String,
+    pub expected: Expected,
+    pub criterion: f64,
+}
+
 /// A test read from a `.mtest` file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {
@@ -53,6 +76,13 @@ pub struct Test {
     /// `None` when the file does not choose: the caller decides.
     pub output_file: Option<String>,
     pub output_precision: usize,
+    /// `@OutputFrequency 'EveryPeriod'`: the results after every step that
+    /// converged, not only at the times of `@Times`.
+    pub output_every_period: bool,
+    /// `@XMLOutputFile`: `None` when the file does not choose.
+    pub xml_output_file: Option<String>,
+    /// The checks of `@Test`, in MTest's order.
+    pub checks: Vec<Check>,
     pub strain_epsilon: f64,
     pub stress_epsilon: f64,
     pub maximum_iterations: usize,
@@ -339,6 +369,9 @@ pub fn parse(source: &str) -> Result<Test, String> {
         times: Vec::new(),
         output_file: None,
         output_precision: 6,
+        output_every_period: false,
+        xml_output_file: None,
+        checks: Vec::new(),
         strain_epsilon: 1e-12,
         stress_epsilon: 1e-3,
         maximum_iterations: 100,
@@ -535,6 +568,9 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     }
                     _ => Imposed::Strain,
                 };
+                // As in MTest, an evolution of the name of its component,
+                // usable in the functions: `@Test<function> 'SXX' 'E*EXX'`.
+                evolutions.push((component.clone(), evolution.clone()));
                 test.imposed.push((imposed, component, evolution));
             }
             "@InternalStateVariable" => {
@@ -853,6 +889,18 @@ pub fn parse(source: &str) -> Result<Test, String> {
                 });
             }
             "@OutputFile" => test.output_file = Some(tokens.text()?),
+            "@OutputFrequency" => {
+                test.output_every_period = match tokens.text()?.as_str() {
+                    "UserDefinedTimes" => false,
+                    "EveryPeriod" => true,
+                    other => {
+                        return Err(format!(
+                            "line {line}: `{other}` is not an output frequency: \
+                             UserDefinedTimes or EveryPeriod"
+                        ))
+                    }
+                };
+            }
             "@OutputFilePrecision" => test.output_precision = count(&mut tokens)?,
             "@StrainEpsilon"
             | "@DeformationGradientEpsilon"
@@ -864,18 +912,115 @@ pub fn parse(source: &str) -> Result<Test, String> {
             }
             "@MaximumNumberOfIterations" => test.maximum_iterations = count(&mut tokens)?,
             "@MaximumNumberOfSubSteps" => test.maximum_sub_steps = count(&mut tokens)?,
-            // The checks of MTest's results: the results of mtest-rs are
-            // compared with MTest's instead.
+            // `@Test<function> 'EXX' 'f(t)' ε;` or `{'EXX':'f(t)', …} ε`, and
+            // `@Test<file> 'file' 'EXX' 2 ε;` or `{'EXX':2, 'SXX':'$3*1e6', …} ε`,
+            // the columns numbered from 1. As in MTest, the checks of one
+            // keyword are sorted by variable.
             "@Test" => {
-                while !tokens.next_if(&Token::Symbol(';')) {
-                    tokens.next()?;
+                let file = match option.as_deref() {
+                    Some("function") => None,
+                    Some("file") => Some(tokens.text()?),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `@Test` takes the option `function` or `file`"
+                        ))
+                    }
+                };
+                // Each variable, and its function, or the formula of its
+                // value from the columns: `$2` for the second one.
+                let mut expected = Vec::new();
+                let braces = tokens.next_if(&Token::Symbol('{'));
+                loop {
+                    let variable = tokens.text()?;
+                    if braces {
+                        tokens.symbol(':')?;
+                    }
+                    let formula = match (tokens.next()?, &file) {
+                        ((Token::Text(text), _), _) => text,
+                        ((Token::Number(c), _), Some(_)) if c >= 1.0 && c.fract() == 0.0 => {
+                            format!("${c}")
+                        }
+                        ((token, at), _) => {
+                            return Err(format!(
+                                "line {at}: expected a {}, found {token:?}",
+                                if file.is_some() { "column" } else { "function" }
+                            ))
+                        }
+                    };
+                    let formula =
+                        Expression::parse(&formula).map_err(|e| format!("line {line}: {e}"))?;
+                    expected.push((variable, formula));
+                    if !braces || !tokens.next_if(&Token::Symbol(',')) {
+                        break;
+                    }
                 }
-                continue;
+                if braces {
+                    tokens.symbol('}')?;
+                }
+                let criterion = tokens.value(&evolutions)?;
+                if criterion < 0.0 {
+                    return Err(format!("line {line}: the criterion of `@Test` is negative"));
+                }
+                // A variable given twice is checked once, with its first
+                // value, as MTest's map keeps it.
+                expected.sort_by(|a, b| a.0.cmp(&b.0));
+                expected.dedup_by(|later, first| later.0 == first.0);
+                // The rows of the file: its lines but the empty ones and the
+                // comments, `# …`.
+                let mut rows = Vec::new();
+                if let Some(path) = &file {
+                    let text = std::fs::read_to_string(path)
+                        .map_err(|e| format!("line {line}: cannot read `{path}`: {e}"))?;
+                    for (i, row) in text.lines().enumerate() {
+                        if row.trim().is_empty() || row.starts_with('#') {
+                            continue;
+                        }
+                        let values = row.split_whitespace().map(|v| {
+                            v.parse().map_err(|_| {
+                                format!("`{path}`, line {}: `{v}` is not a number", i + 1)
+                            })
+                        });
+                        rows.push(values.collect::<Result<Vec<f64>, String>>()?);
+                    }
+                }
+                for (variable, formula) in expected {
+                    let expected =
+                        match &file {
+                            None => Expected::Function(formula),
+                            // The formula on each row, of its columns and of the
+                            // constant evolutions declared before.
+                            Some(path) => {
+                                let mut names = evolutions.clone();
+                                let declared = names.len();
+                                let mut values = Vec::new();
+                                for row in &rows {
+                                    names.truncate(declared);
+                                    names.extend(row.iter().enumerate().map(|(k, v)| {
+                                        (format!("${}", k + 1), Evolution::Number(*v))
+                                    }));
+                                    let value = formula
+                                        .resolve(&names)
+                                        .map_err(|e| format!("line {line}: `{path}`: {e}"))?
+                                        .constant()
+                                        .ok_or_else(|| {
+                                            format!(
+                                                "line {line}: the values of `{variable}` in \
+                                             `{path}` depend on the time"
+                                            )
+                                        })?;
+                                    values.push(value);
+                                }
+                                Expected::Rows(values)
+                            }
+                        };
+                    test.checks.push(Check {
+                        variable,
+                        expected,
+                        criterion,
+                    });
+                }
             }
-            // No XML report: the file is read and ignored.
-            "@XMLOutputFile" => {
-                tokens.text()?;
-            }
+            "@XMLOutputFile" => test.xml_output_file = Some(tokens.text()?),
             _ => {
                 return Err(format!(
                     "line {line}: unknown or unsupported keyword `{keyword}`"
@@ -904,6 +1049,13 @@ pub fn parse(source: &str) -> Result<Test, String> {
         *evolution = evolution
             .resolve(&evolutions)
             .map_err(|e| format!("`{component}`: {e}"))?;
+    }
+    for check in &mut test.checks {
+        if let Expected::Function(function) = &mut check.expected {
+            *function = function
+                .resolve(&evolutions)
+                .map_err(|e| format!("`@Test` of `{}`: {e}", check.variable))?;
+        }
     }
     let reference = "ThermalExpansionReferenceTemperature";
     if let Some((_, evolution)) = evolutions.iter().rev().find(|(name, _)| name == reference) {
@@ -1028,6 +1180,42 @@ mod tests {
     }
 
     #[test]
+    fn checks_are_read_in_the_order_of_mtest() {
+        let reference =
+            std::env::temp_dir().join(format!("mtest-rs-reference-{}.txt", std::process::id()));
+        std::fs::write(&reference, "# t EXX SXX\n0 0 0\n\n1 1e-3 200\n# end\n").unwrap();
+        let source = format!(
+            "{HEADER}@Times {{0, 1}};\n\
+             @Real 'E' 2e11;\n\
+             @ImposedStrain 'EXX' {{0:0, 1:1e-3}};\n\
+             @Test<function> {{'SXX':'E*EXX', 'EXX':'1e-3*t', 'SXX':'0'}} 1e-3;\n\
+             @Test<function> 'EYY' '0' '1e-12';\n\
+             @Test<file> '{}' {{'SXX':'$3*1e6', 'EXX':2}} 1e-3;\n\
+             @Test<file> '{}' 'EXX' 2 0;\n\
+             @OutputFrequency 'EveryPeriod';\n\
+             @XMLOutputFile 'report.xml';\n",
+            reference.display(),
+            reference.display()
+        );
+        let test = parse(&source);
+        std::fs::remove_file(&reference).unwrap();
+        let test = test.unwrap();
+        // Those of one keyword sorted by variable.
+        let variables: Vec<&str> = test.checks.iter().map(|c| c.variable.as_str()).collect();
+        assert_eq!(variables, ["EXX", "SXX", "EYY", "EXX", "SXX", "EXX"]);
+        let Expected::Function(sxx) = &test.checks[1].expected else {
+            panic!("a function is expected")
+        };
+        assert!((sxx.value(0.5) - 1e8).abs() < 1e-6);
+        assert_eq!(test.checks[2].criterion, 1e-12);
+        assert_eq!(test.checks[3].expected, Expected::Rows(vec![0.0, 1e-3]));
+        assert_eq!(test.checks[4].expected, Expected::Rows(vec![0.0, 2e8]));
+        assert_eq!(test.checks[5].criterion, 0.0);
+        assert!(test.output_every_period);
+        assert_eq!(test.xml_output_file.as_deref(), Some("report.xml"));
+    }
+
+    #[test]
     fn mistakes_are_reported_with_their_line() {
         for (source, message) in [
             ("@Behaviour<aster> 'lib' 'b';\n", "line 1: only behaviours of the generic"),
@@ -1043,6 +1231,12 @@ mod tests {
             ("@Behaviour<generic> 'lib' 'b';\n@UnsignedIntegerParameter 'iterMax' -1;\n", "line 2: -1 is out of the range of an unsigned short"),
             ("@Behaviour<generic> 'lib' 'b';\n@OutOfBoundsPolicy 'Never';\n", "line 2: `Never` is not a policy"),
             ("@Behaviour<generic> 'lib' 'b;\n", "line 1: unterminated string"),
+            ("@Behaviour<generic> 'lib' 'b';\n@Test 'EXX' '0' 1;\n", "line 2: `@Test` takes the option `function` or `file`"),
+            ("@Behaviour<generic> 'lib' 'b';\n@Test<function> 'EXX' 0 1;\n", "line 2: expected a function"),
+            ("@Behaviour<generic> 'lib' 'b';\n@Test<function> 'EXX' '0' -1;\n", "line 2: the criterion of `@Test` is negative"),
+            ("@Behaviour<generic> 'lib' 'b';\n@Times {0, 1};\n@Test<function> 'EXX' 'x' 1;\n", "`@Test` of `EXX`: unknown variable `x`"),
+            ("@Behaviour<generic> 'lib' 'b';\n@Test<file> 'no such file' 'EXX' 2 1;\n", "line 2: cannot read `no such file`"),
+            ("@Behaviour<generic> 'lib' 'b';\n@OutputFrequency 'Never';\n", "line 2: `Never` is not an output frequency"),
         ] {
             let error = parse(source).unwrap_err();
             assert!(error.contains(message), "{source:?}: {error}");
