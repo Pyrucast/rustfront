@@ -1,0 +1,12 @@
+// Elasticity in axisymmetrical generalised plane stress: the behaviour
+// computes the axial strain, an internal state variable, for the axial
+// stress given by the external state variable `AxialStress`. As MTest,
+// mtest-rs imposes that stress, not zero, on the axial component.
+@OutputFilePrecision 14;
+@ModellingHypothesis 'AxisymmetricalGeneralisedPlaneStress';
+@Behaviour<generic> 'src/libBehaviour.so' 'PlaneStressElasticity';
+@ExternalStateVariable 'Temperature' 293.15;
+@ExternalStateVariable<function> 'AxialStress' '100e6*t';
+@ImposedStrain<function> 'ERR' '1e-3*t';
+@Times {0, 1 in 5};
+@Test<function> {'SZZ':'AxialStress', 'STT':'0'} 1e-3;

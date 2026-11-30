@@ -1,0 +1,16 @@
+@DSL Implicit;
+@Behaviour PlaneStressElasticity;
+@Author rustfront contributors;
+@Description {
+  Isotropic linear elasticity, written for the tests of rustfront, in every
+  modelling hypothesis: the standard elasticity brick handles plane stress
+  and axisymmetrical generalised plane stress, the axial strain being an
+  internal state variable.
+}
+
+@ModellingHypotheses {".+"};
+@Brick StandardElasticity;
+@ElasticMaterialProperties {200e9, 0.3};
+
+@Integrator {
+}

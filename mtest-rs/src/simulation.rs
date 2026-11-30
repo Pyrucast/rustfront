@@ -397,7 +397,9 @@ pub fn run(
     // For a small or finite strain behaviour, as MTest. Plane strain: EZZ is
     // zero, FZZ one. Plane stress, and axisymmetrical generalised plane
     // stress: the behaviour handles the out-of-plane strain, MTest imposes
-    // the gradient at rest and a zero stress on that component.
+    // the gradient at rest and a zero stress on that component, or, in
+    // axisymmetrical generalised plane stress, the evolution `AxialStress`
+    // when there is one.
     let added: &[(Imposed, usize)] = match test.hypothesis {
         _ if !small_strain && !finite_strain => &[],
         Hypothesis::PlaneStrain => &[(Imposed::Strain, 2)],
@@ -416,10 +418,18 @@ pub fn run(
         }
     }
     let rest = Evolution::Number(if finite_strain { 1.0 } else { 0.0 });
+    let stress = match test.hypothesis {
+        Hypothesis::AxisymmetricalGeneralisedPlaneStress => test
+            .external_state_variables
+            .iter()
+            .find_map(|(name, evolution)| (name == "AxialStress").then_some(evolution))
+            .unwrap_or(&zero),
+        _ => &zero,
+    };
     constraints.extend(added.iter().map(|&(kind, i)| {
         let value = match kind {
             Imposed::Strain => &rest,
-            Imposed::Stress => &zero,
+            Imposed::Stress => stress,
         };
         (kind, i, value)
     }));
