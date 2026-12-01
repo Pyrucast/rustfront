@@ -70,8 +70,21 @@ if [ "$(printf '%s\n' "$tfel_version" 5.2 | sort -V | head -n 1)" != 5.2 ]; then
     mtest_reference+=([svk-free-shear]=svk-tension [orthotropic-svk-pk1]=orthotropic-svk)
 fi
 
+# MTest's other acceleration algorithms, on the case of the Cast3M one, with
+# their default parameters. Not the Anderson ones: the residuals of this
+# uniaxial test are aligned, and their weights are then decided by the
+# round-off, which MTest, compiled with fused multiply-adds, does not share;
+# the tests of mtest-rs/src/acceleration.rs compare them with MTest's.
+mkdir accelerations
+for algorithm in Secant AlternateSecant CrossedSecant Steffensen IronsTuck AlternateDelta2 \
+    Alternate2Delta CrossedDelta2 Crossed2Delta Crossed2Deltabis; do
+    sed -e "s/'Cast3M'/'$algorithm'/" -e '/AccelerationTrigger/d' \
+        "$root/mtest-rs/cases/norton-elastic-stiffness.mtest" > "accelerations/norton-$algorithm.mtest"
+    grep -q "'$algorithm'" "accelerations/norton-$algorithm.mtest"
+done
+
 failed=()
-for case in "$root"/mtest-rs/cases/*.mtest; do
+for case in "$root"/mtest-rs/cases/*.mtest accelerations/*.mtest; do
     name=$(basename "$case" .mtest)
     echo
     echo "== $name: MTest, then mtest-rs"

@@ -7,6 +7,7 @@ use rustfront::{
     ParameterValue, Rotation, StressMeasure, VariableType,
 };
 
+use crate::acceleration::Acceleration;
 use crate::expression::Expression;
 
 /// An evolution: a constant (`Number`), a table or a function of the time.
@@ -93,9 +94,9 @@ pub struct Test {
     /// `@StiffnessMatrixType`: the tangent operator of the iterations, the
     /// consistent one by default.
     pub stiffness: IntegrationType,
-    /// MTest's Cast3M acceleration algorithm, its trigger and its period:
+    /// The acceleration algorithm of the iterations, with its parameters:
     /// `None` without acceleration.
-    pub acceleration: Option<(usize, usize)>,
+    pub acceleration: Option<Acceleration>,
     /// The material frame of an orthotropic behaviour: `None` when it is the
     /// global frame.
     pub rotation: Option<Rotation>,
@@ -759,22 +760,23 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     test.handle_thermal_expansion = value;
                 } else if keyword == "@CompareToNumericalTangentOperator" {
                     test.compare_tangent = value;
-                } else if value && test.acceleration.replace((4, 2)).is_some() {
-                    return Err(format!(
-                        "line {line}: the acceleration algorithm is already set"
-                    ));
+                } else if value {
+                    if test.acceleration.is_some() {
+                        return Err(format!(
+                            "line {line}: the acceleration algorithm is already set"
+                        ));
+                    }
+                    test.acceleration = Acceleration::new("Cast3M");
                 }
             }
-            // The default trigger and period of the Cast3M algorithm.
             "@AccelerationAlgorithm" => {
                 let name = tokens.text()?;
-                if name != "Cast3M" {
+                let Some(acceleration) = Acceleration::new(&name) else {
                     return Err(format!(
-                        "line {line}: the acceleration algorithm `{name}` is not supported, \
-                         only `Cast3M`"
+                        "line {line}: MTest has no acceleration algorithm `{name}`"
                     ));
-                }
-                if test.acceleration.replace((4, 2)).is_some() {
+                };
+                if test.acceleration.replace(acceleration).is_some() {
                     return Err(format!(
                         "line {line}: the acceleration algorithm is already set"
                     ));
@@ -789,24 +791,12 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     _ => tokens.text()?,
                 };
                 let value = count(&mut tokens)?;
-                let Some((trigger, period)) = &mut test.acceleration else {
+                let Some(acceleration) = &mut test.acceleration else {
                     return Err(format!("line {line}: no acceleration algorithm is set"));
                 };
-                match parameter.as_str() {
-                    "AccelerationTrigger" if value >= 3 => *trigger = value,
-                    "AccelerationTrigger" => {
-                        return Err(format!(
-                            "line {line}: the acceleration trigger is at least 3"
-                        ))
-                    }
-                    "AccelerationPeriod" => *period = value,
-                    other => {
-                        return Err(format!(
-                            "line {line}: `{other}` is not a parameter of the Cast3M \
-                             acceleration algorithm: AccelerationTrigger or AccelerationPeriod"
-                        ))
-                    }
-                }
+                acceleration
+                    .set(&parameter, value)
+                    .map_err(|e| format!("line {line}: {e}"))?;
             }
             "@NumericalTangentOperatorPerturbationValue"
             | "@TangentOperatorComparisonCriterion"
@@ -1027,9 +1017,9 @@ pub fn parse(source: &str) -> Result<Test, String> {
             | "@DeformationGradientEpsilon"
             | "@DrivingVariableEpsilon"
             | "@GradientEpsilon"
-            | "@OpeningDisplacementEpsilon" => test.strain_epsilon = tokens.number()?,
+            | "@OpeningDisplacementEpsilon" => test.strain_epsilon = tokens.value(&evolutions)?,
             "@StressEpsilon" | "@ThermodynamicForceEpsilon" | "@CohesiveForceEpsilon" => {
-                test.stress_epsilon = tokens.number()?;
+                test.stress_epsilon = tokens.value(&evolutions)?;
             }
             "@MaximumNumberOfIterations" => test.maximum_iterations = count(&mut tokens)?,
             "@MaximumNumberOfSubSteps" => test.maximum_sub_steps = count(&mut tokens)?,
@@ -1197,6 +1187,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acceleration::Algorithm;
 
     const HEADER: &str = "@Behaviour<generic> 'src/libBehaviour.so' 'Norton';\n";
 
@@ -1254,26 +1245,53 @@ mod tests {
         );
         assert_eq!(test.out_of_bounds_policy, Some(OutOfBoundsPolicy::Strict));
         assert_eq!(test.stiffness, IntegrationType::IntegrationElasticOperator);
-        assert_eq!(test.acceleration, Some((4, 3)));
+        let acceleration = test.acceleration.unwrap();
+        assert_eq!(
+            (
+                acceleration.algorithm,
+                acceleration.trigger,
+                acceleration.period
+            ),
+            (Algorithm::Cast3M, 4, 3)
+        );
     }
 
     #[test]
     fn acceleration_parameters_follow_the_algorithm() {
-        let source = format!(
-            "{HEADER}@Times {{0, 1}};\n\
-             @AccelerationAlgorithm 'Cast3M';\n\
-             @AccelerationAlgorithmParameter 'AccelerationTrigger' 5;\n"
-        );
-        let test = parse(&source).unwrap();
-        assert_eq!(test.acceleration, Some((5, 2)));
-        assert_eq!(
-            test.stiffness,
-            IntegrationType::IntegrationConsistentTangentOperator
-        );
+        for (keywords, expected) in [
+            (
+                "@AccelerationAlgorithm 'Cast3M';\n\
+                 @AccelerationAlgorithmParameter 'AccelerationTrigger' 5;",
+                (Algorithm::Cast3M, 5, 2, 4),
+            ),
+            (
+                "@AccelerationAlgorithm 'Steffensen';",
+                (Algorithm::Steffensen, 3, 2, 4),
+            ),
+            (
+                "@AccelerationAlgorithm 'Crossed2Deltabis';\n\
+                 @AccelerationAlgorithmParameter 'AccelerationTrigger' 3;",
+                (Algorithm::Crossed2Deltabis, 3, 2, 4),
+            ),
+            (
+                "@AccelerationAlgorithm 'UAnderson';\n\
+                 @AccelerationAlgorithmParameter 'MethodOrder' 3;\n\
+                 @AccelerationAlgorithmParameter 'AccelerationPeriod' 1;",
+                (Algorithm::UAnderson, 2, 1, 3),
+            ),
+        ] {
+            let test = parse(&format!("{HEADER}@Times {{0, 1}};\n{keywords}\n")).unwrap();
+            let a = test.acceleration.unwrap();
+            assert_eq!((a.algorithm, a.trigger, a.period, a.order), expected);
+            assert_eq!(
+                test.stiffness,
+                IntegrationType::IntegrationConsistentTangentOperator
+            );
+        }
         for (keywords, message) in [
             (
-                "@AccelerationAlgorithm 'Secant';",
-                "line 3: the acceleration algorithm `Secant` is not supported",
+                "@AccelerationAlgorithm 'Newton';",
+                "line 3: MTest has no acceleration algorithm `Newton`",
             ),
             (
                 "@CastemAccelerationTrigger 4;",
@@ -1282,6 +1300,21 @@ mod tests {
             (
                 "@AccelerationAlgorithm 'Cast3M';\n@CastemAccelerationTrigger 2;",
                 "line 4: the acceleration trigger is at least 3",
+            ),
+            (
+                "@AccelerationAlgorithm 'IronsTuck';\n\
+                 @AccelerationAlgorithmParameter 'AccelerationTrigger' 1;",
+                "line 4: the acceleration trigger is at least 2",
+            ),
+            (
+                "@AccelerationAlgorithm 'IronsTuck';\n\
+                 @AccelerationAlgorithmParameter 'AccelerationPeriod' 3;",
+                "line 4: `AccelerationPeriod` is not a parameter of the IronsTuck acceleration \
+                 algorithm",
+            ),
+            (
+                "@AccelerationAlgorithm 'FAnderson';\n@CastemAccelerationTrigger 3;",
+                "line 4: `AccelerationTrigger` is not a parameter of the FAnderson",
             ),
             (
                 "@AccelerationAlgorithm 'Cast3M';\n@UseCastemAccelerationAlgorithm true;",
@@ -1307,7 +1340,8 @@ mod tests {
              @ExternalStateVariable 'wXX' 4;\n\
              @Test<function> 'EXX' 'etaXY+vY' 0;\n\
              @CompareToNumericalTangentOperator true;\n\
-             @StressEpsilon 1e-2;\n"
+             @Real 'a' 5e-3;\n\
+             @StressEpsilon '2*a';\n"
         );
         let test = parse(&source).unwrap();
         let names: Vec<&str> = test
@@ -1335,7 +1369,9 @@ mod tests {
             panic!("a function is expected")
         };
         assert_eq!(f.value(0.5), Ok(2.0));
-        // MTest's defaults, from the criteria of the file.
+        // MTest's defaults, from the criteria of the file, which may be
+        // formulas.
+        assert_eq!(test.stress_epsilon, 1e-2);
         assert!(test.compare_tangent);
         assert_eq!(test.perturbation, 1e-11);
         assert_eq!(test.tangent_criterion, 1e8);

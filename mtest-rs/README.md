@@ -107,12 +107,12 @@ be imposed, usually all six off-diagonal components to zero.
 | `@Test<function>` | `'EXX' 'f' ε`, or `{'EXX':'f', 'SXX':'g', …} ε`: after every step that converged, sub-steps included, the value of a component of the gradients or of the thermodynamic forces, of an internal state variable or one of its components (`ElasticStrainXX`), or of an external state variable, differs by ε at most from the function of `t` and of the evolutions |
 | `@Test<file>` | `'file' 'EXX' 2 ε`, or `{'EXX':2, 'SXX':'$3*1e6', …} ε`: the same, against a column of the file (numbered from 1), or a formula of its columns `$n` and of the constants declared before; its rows but the empty ones and the comments `#`, the first one for the initial state, then one per step |
 | `@XMLOutputFile` | the JUnit report, with `--xml-output` |
-| `@StrainEpsilon`, `@StressEpsilon` | `1e-12` and `1e-3` by default; also `@DeformationGradientEpsilon`, `@DrivingVariableEpsilon`, `@GradientEpsilon`, `@OpeningDisplacementEpsilon`, `@ThermodynamicForceEpsilon`, `@CohesiveForceEpsilon` |
+| `@StrainEpsilon`, `@StressEpsilon` | values or quoted expressions, `1e-12` and `1e-3` by default; also `@DeformationGradientEpsilon`, `@DrivingVariableEpsilon`, `@GradientEpsilon`, `@OpeningDisplacementEpsilon`, `@ThermodynamicForceEpsilon`, `@CohesiveForceEpsilon` |
 | `@MaximumNumberOfIterations`, `@MaximumNumberOfSubSteps` | `100` and `10` by default |
 | `@PredictionPolicy` | `'NoPrediction'` by default, `'LinearPrediction'`, or with the prediction operator of the behaviour `'ElasticPrediction'`, `'SecantOperatorPrediction'`, `'TangentOperatorPrediction'` (not for a finite strain behaviour) |
 | `@StiffnessMatrixType` | the operator of the iterations: `'ConsistentTangentOperator'` by default, `'Elastic'`, `'SecantOperator'` or `'TangentOperator'` |
-| `@AccelerationAlgorithm`, `@UseCastemAccelerationAlgorithm` | `'Cast3M'` only, or `true`: MTest's Cast3M acceleration algorithm |
-| `@AccelerationAlgorithmParameter`, `@CastemAccelerationTrigger`, `@CastemAccelerationPeriod` | `'AccelerationTrigger'`, 4 by default, at least 3, and `'AccelerationPeriod'`, 2 by default |
+| `@AccelerationAlgorithm`, `@UseCastemAccelerationAlgorithm` | MTest's acceleration algorithms: `'Cast3M'` (or `true`), `'Secant'`, `'AlternateSecant'`, `'CrossedSecant'`, `'Steffensen'`, `'IronsTuck'`, `'AlternateDelta2'`, `'Alternate2Delta'`, `'CrossedDelta2'`, `'Crossed2Delta'`, `'Crossed2Deltabis'`, `'FAnderson'`, `'UAnderson'` |
+| `@AccelerationAlgorithmParameter`, `@CastemAccelerationTrigger`, `@CastemAccelerationPeriod` | as MTest: `'AccelerationTrigger'`, but for the Anderson algorithms, 4 by default for Cast3M, 3 for Secant, Steffensen, AlternateDelta2 and CrossedDelta2, 2 for the others, at least 3 for Cast3M, Secant and Steffensen, 2 for the others; `'AccelerationPeriod'` for Cast3M and the Anderson algorithms, 2 by default; `'MethodOrder'` for the Anderson algorithms, 4 by default |
 | `@HandleThermalExpansion` | `true` by default, or `false` (see the algorithm) |
 | `@CompareToNumericalTangentOperator` | `false` by default, or `true`: at each iteration with the consistent tangent operator, compare it to its centred finite difference, and write the largest difference when above the criterion, as MTest |
 | `@NumericalTangentOperatorPerturbationValue`, `@TangentOperatorComparisonCriterion` (or `…Criterium`) | the perturbation of each gradient, 10 × `@StrainEpsilon` by default, and the criterion, 1e7 × `@StressEpsilon` / 1e-3 by default |
@@ -147,7 +147,17 @@ declared before it.
   too) solves with the tangent operator of its last perturbed integration,
   and compares that one: its results change. mtest-rs keeps the operator of
   the iterate, the comparison only writes its message.
-- No acceleration algorithm but Cast3M's, no pipe tests, no behaviour
+- Two mistakes of the Anderson acceleration algorithms of TFEL 5.1, fixed in
+  TFEL's master branch, which mtest-rs follows: UAnderson starts its first
+  residual from the unknowns reached minus the correction instead of plus,
+  which slows it down; when the last residual is negligible, the weights of
+  both lose the last iterate.
+- MTest computes the weights of the Anderson algorithms in `long double`,
+  mtest-rs in `f64`. When the residuals are almost aligned, as in a uniaxial
+  test, the weights depend on the round-off, which differs anyway: MTest is
+  compiled with fused multiply-adds. Both then converge to the same results
+  up to the criteria, after other numbers of iterations.
+- No pipe tests, no behaviour
   wrapper but the small strain tridimensional one, no prediction operator
   for a finite strain behaviour, no rounding mode but the default one.
 - Its messages: those of a failed check and of a JUnit report are MTest's,
@@ -170,11 +180,14 @@ The same as MTest's default one, so that both give the same results:
   has none, the step starts from the previous state. It is then solved by
   Newton iterations with the consistent tangent operator, or the operator
   of `@StiffnessMatrixType`;
-- with the Cast3M acceleration algorithm, from the iteration of its trigger
-  then every period, the unknowns become the combination of the last three
-  (multipliers included) whose residuals, combined alike, are the closest to
-  zero: their projection on the plane of the differences of the residuals,
-  or on their line when these are almost aligned;
+- with an acceleration algorithm, after each iteration that has not
+  converged, the unknowns it reached (multipliers included) become a
+  combination of those of the last iterations, weighted from their
+  residuals, as MTest's code does (`src/acceleration.rs`). For instance,
+  Cast3M's, from the iteration of its trigger then every period, takes the
+  combination of the last three whose residuals, combined alike, are the
+  closest to zero: their projection on the plane of the differences of the
+  residuals, or on their line when these are almost aligned;
 - an iteration has converged, never the first one without a prediction,
   when its correction of
   the strain and its residual are below `@StrainEpsilon` and

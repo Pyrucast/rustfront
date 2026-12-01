@@ -14,6 +14,7 @@
 //! `--@Keyword=value` (the command `@Keyword value;` before the file), and
 //! `--rounding-direction-mode=ToNearest`, the default mode, the only one.
 
+mod acceleration;
 mod expression;
 mod finite_strain;
 mod input;
