@@ -44,8 +44,14 @@ echo "== Building mtest-rs"
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p mtest-rs
 mtest_rs="${CARGO_TARGET_DIR:-$root/target}/release/mtest-rs"
 
-# The MTest of TFEL 5.1 and before has two mistakes in finite strain, both
-# fixed in TFEL's master branch, which mtest-rs follows:
+# mtest-rs does not copy MTest's mistakes: each case MTest gets wrong is
+# compared with MTest's results on the same test written otherwise.
+# - With @CompareToNumericalTangentOperator, MTest solves with the tangent
+#   operator of its last perturbed integration, not the one of the iterate,
+#   which changes its results: norton-numerical-tangent is compared with its
+#   results on norton-creep, the same test without the comparison.
+# The MTest of TFEL 5.1 and before has two more, in finite strain, both
+# fixed in TFEL's master branch:
 # - it assembles the residual with the diagonal of the stress in the rows of
 #   the shear. With imposed shear components, it gives the same results as
 #   mtest-rs in one more iteration: the iterations of the finite strain cases
@@ -57,9 +63,11 @@ mtest_rs="${CARGO_TARGET_DIR:-$root/target}/release/mtest-rs"
 #   the global frame: orthotropic-svk-pk1 is compared with its results on
 #   orthotropic-svk, the same test with the Cauchy stress.
 tfel_version=$(tfel-config --version | awk '{print $2}')
-declare -A old_mtest_reference=()
+declare -A mtest_reference=([norton-numerical-tangent]=norton-creep)
+old_mtest=false
 if [ "$(printf '%s\n' "$tfel_version" 5.2 | sort -V | head -n 1)" != 5.2 ]; then
-    old_mtest_reference=([svk-free-shear]=svk-tension [orthotropic-svk-pk1]=orthotropic-svk)
+    old_mtest=true
+    mtest_reference+=([svk-free-shear]=svk-tension [orthotropic-svk-pk1]=orthotropic-svk)
 fi
 
 failed=()
@@ -68,9 +76,9 @@ for case in "$root"/mtest-rs/cases/*.mtest; do
     echo
     echo "== $name: MTest, then mtest-rs"
     reference=$case
-    if [ -n "${old_mtest_reference[$name]:-}" ]; then
-        reference="$root/mtest-rs/cases/${old_mtest_reference[$name]}.mtest"
-        echo "MTest $tfel_version gets this case wrong: compared with its results on ${old_mtest_reference[$name]}"
+    if [ -n "${mtest_reference[$name]:-}" ]; then
+        reference="$root/mtest-rs/cases/${mtest_reference[$name]}.mtest"
+        echo "MTest $tfel_version gets this case wrong: compared with its results on ${mtest_reference[$name]}"
     fi
     cp "$reference" "$name.mtest"
     # Both fail when a check of @Test fails.
@@ -104,7 +112,7 @@ for case in "$root"/mtest-rs/cases/*.mtest; do
     rs_iterations=$({ grep -o ': [0-9]* iteration' "$name.mtest-rs.log" || true; } | awk '{print $2}' | xargs)
     if [ "$mtest_iterations" = "$rs_iterations" ]; then
         echo "same iterations at every step: ${rs_iterations:-none, nothing to solve}"
-    elif [ "${#old_mtest_reference[@]}" != 0 ] && grep -q '@ImposedDeformationGradient' "$case"; then
+    elif $old_mtest && grep -q '@ImposedDeformationGradient' "$case"; then
         echo "iterations not compared, MTest $tfel_version assembles a finite strain residual of its own:"
         echo "  MTest $mtest_iterations, mtest-rs $rs_iterations"
     else

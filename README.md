@@ -71,22 +71,18 @@ same JUnit report; their results compare so:
 
 | Outcome                                                         | generic | Cast3M | other interfaces | accelerations |
 |-----------------------------------------------------------------|--------:|-------:|-----------------:|--------------:|
-| mtest-rs and MTest agree to 1e-12                               |    1066 |    356 |              599 |           130 |
+| mtest-rs and MTest agree to 1e-12                               |    1066 |    364 |              611 |           130 |
 | agree to 1e-9: round-off amplified (numerical Jacobian, accelerations) | 43 |  23 |               26 |             4 |
 | agree to 1e-12, but for zeros of round-off: free stresses in MPa |      1 |      0 |                0 |             0 |
 | both fail, as the test expects                                  |      10 |     11 |               34 |             0 |
 | differ: finite strain mistakes of MTest 5.1, round-off          |      89 |     14 |               21 |             2 |
-| mtest-rs fails: a feature it lacks                              |       0 |     16 |               20 |           736 |
+| mtest-rs fails: a feature it lacks                              |       0 |      8 |                8 |           736 |
 | mtest-rs fails a check of the test: finite strain, see below    |       0 |      1 |                0 |             0 |
 | a port MTest fails                                              |       0 |     23 |               22 |           137 |
 | not portable                                                    |       0 |     57 |                0 |           170 |
 
 mtest-rs lacks, for now: twelve of the thirteen acceleration algorithms of
-MTest (732 cases), the `LogarithmicStrain1D` behaviour wrapper (20),
-functions of two arguments in formulas (`min`, `max`: 8), material
-properties as evolutions in formulas (6), tensorial external state variables
-(4), the initial value of a whole array of internal state variables (1), and
-`@CompareToNumericalTangentOperator` (1).
+MTest (732 cases) and the `LogarithmicStrain1D` behaviour wrapper (20).
 
 A test is not portable when its behaviour uses one of the finite strain
 strategies of the Cast3M interface (175 cases), when the generic behaviour

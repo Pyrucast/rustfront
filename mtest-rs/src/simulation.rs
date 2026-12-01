@@ -4,12 +4,12 @@
 
 use rustfront::{
     Behaviour, BehaviourData, BehaviourType, FinalState, FiniteStrainTangentOperator, Frame,
-    Hypothesis, InitialState, IntegrationOptions, IntegrationType, MaterialProperty, Rotated,
-    StressMeasure, Symmetry, VariableType,
+    Hypothesis, InitialState, IntegrationOptions, IntegrationType, Rotated, StressMeasure,
+    Symmetry, VariableType,
 };
 
 use crate::finite_strain;
-use crate::input::{Evolution, Expected, Imposed, Prediction, Test};
+use crate::input::{components, Evolution, Expected, Imposed, Prediction, Test};
 
 /// What a test gives.
 pub struct Results {
@@ -26,14 +26,8 @@ pub struct Results {
     pub checks: Vec<Result<String, Vec<String>>>,
 }
 
-/// Runs the test, the material properties `laws` loaded from the libraries
-/// the file names; `quiet` leaves out the messages of each step.
-pub fn run(
-    test: &Test,
-    behaviour: &Behaviour,
-    laws: &[(String, MaterialProperty)],
-    quiet: bool,
-) -> Result<Results, String> {
+/// Runs the test; `quiet` leaves out the messages of each step.
+pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, String> {
     let d = behaviour.description();
     // A finite strain behaviour is loaded with the Cauchy stress and its
     // derivative with respect to the deformation gradient, or converted to
@@ -86,44 +80,10 @@ pub fn run(
     }
     // The components of the gradients and of the thermodynamic forces, as
     // MTest names them: `EXX` and `SXX` for a small strain behaviour, `FXX`
-    // and `SXX` for a finite strain one, and for a general behaviour the
-    // name of each variable followed by the suffixes of its components, in
-    // TFEL's order: `StrainXX`, `TemperatureGradientX`, `PorosityChange`.
-    // With the quantities they make, for the header of the results. The
-    // variables of the behaviour have the components of the hypothesis it is
-    // loaded for, 3D for a wrapped one.
-    let components = |name: &str, variable_type: VariableType, hypothesis| -> Vec<String> {
-        let (vector, symmetric, unsymmetric): (&[&str], &[&str], &[&str]) = match hypothesis {
-            Hypothesis::AxisymmetricalGeneralisedPlaneStrain
-            | Hypothesis::AxisymmetricalGeneralisedPlaneStress => {
-                (&["R"], &["RR", "ZZ", "TT"], &["RR", "ZZ", "TT"])
-            }
-            Hypothesis::Axisymmetrical => (
-                &["R", "Z"],
-                &["RR", "ZZ", "TT", "RZ"],
-                &["RR", "ZZ", "TT", "RZ", "ZR"],
-            ),
-            Hypothesis::PlaneStress
-            | Hypothesis::PlaneStrain
-            | Hypothesis::GeneralisedPlaneStrain => (
-                &["X", "Y"],
-                &["XX", "YY", "ZZ", "XY"],
-                &["XX", "YY", "ZZ", "XY", "YX"],
-            ),
-            Hypothesis::Tridimensional => (
-                &["X", "Y", "Z"],
-                &["XX", "YY", "ZZ", "XY", "XZ", "YZ"],
-                &["XX", "YY", "ZZ", "XY", "YX", "XZ", "ZX", "YZ", "ZY"],
-            ),
-        };
-        let suffixes: &[&str] = match variable_type {
-            VariableType::Scalar => &[""],
-            VariableType::Vector => vector,
-            VariableType::Stensor => symmetric,
-            VariableType::Tensor => unsymmetric,
-        };
-        suffixes.iter().map(|s| format!("{name}{s}")).collect()
-    };
+    // and `SXX` for a finite strain one, and for a general behaviour those of
+    // each variable, with the quantities they make, for the header of the
+    // results. The variables of the behaviour have the components of the
+    // hypothesis it is loaded for, 3D for a wrapped one.
     let (gradients, forces, quantities) = match d.behaviour_type {
         BehaviourType::SmallStrain => (
             components("E", VariableType::Stensor, test.hypothesis),
@@ -229,13 +189,19 @@ pub fn run(
     }
     columns.extend(["stored energy".to_owned(), "dissipated energy".to_owned()]);
 
-    // The external state variables, in the order of the behaviour.
-    if let Some((name, _)) = test.external_state_variables.iter().find(|(name, _)| {
-        !d.external_state_variables
-            .list
-            .iter()
-            .any(|v| v.name == *name)
-    }) {
+    // The external state variables, in the order of the behaviour, each
+    // component by its name, as the test gives them.
+    let names: Vec<String> = d
+        .external_state_variables
+        .list
+        .iter()
+        .flat_map(|v| components(&v.name, v.variable_type, d.hypothesis))
+        .collect();
+    if let Some((name, _)) = test
+        .external_state_variables
+        .iter()
+        .find(|(name, _)| !names.contains(name))
+    {
         return Err(format!(
             "`{}` has no external state variable `{name}`",
             d.name
@@ -244,22 +210,17 @@ pub fn run(
     let given = |name: &str| {
         test.external_state_variables
             .iter()
+            .rev()
             .find(|(n, _)| n == name)
             .map(|(_, evolution)| evolution)
     };
     let mut external = Vec::new();
-    for v in &d.external_state_variables.list {
-        if v.size != 1 {
-            return Err(format!(
-                "the external state variable `{}` is not a scalar, which is not supported",
-                v.name
-            ));
-        }
+    for name in names {
         external.push(
-            given(&v.name)
-                .ok_or_else(|| format!("the external state variable `{}` is not given", v.name))?,
+            given(&name)
+                .ok_or_else(|| format!("the external state variable `{name}` is not given"))?,
         );
-        checked.push(v.name.clone());
+        checked.push(name);
     }
     // Where the value of each check sits among them, and the kind of the
     // check, as MTest names it in its messages.
@@ -286,19 +247,8 @@ pub fn run(
         })
         .collect::<Result<Vec<(usize, &str)>, String>>()?;
 
-    // The material properties, in the order of the behaviour: an evolution,
-    // or a material property evaluated, as MTest does with the policy None,
-    // at the external state variables named after its inputs.
-    enum Source<'a> {
-        Evolution(&'a Evolution),
-        Law(&'a MaterialProperty, Vec<&'a Evolution>),
-    }
+    // The material properties, in the order of the behaviour.
     let declared = |name: &str| d.material_properties.list.iter().any(|v| v.name == name);
-    let unknown = test
-        .material_properties
-        .iter()
-        .map(|(name, _)| name)
-        .chain(laws.iter().map(|(name, _)| name));
     // The thermal expansion coefficients are used by mtest-rs, as by MTest.
     let thermal = [
         "ThermalExpansion",
@@ -306,68 +256,66 @@ pub fn run(
         "ThermalExpansion2",
         "ThermalExpansion3",
     ];
-    if let Some(name) = unknown
-        .into_iter()
-        .find(|name| !declared(name) && !thermal.contains(&name.as_str()))
+    if let Some((name, _)) = test
+        .material_properties
+        .iter()
+        .find(|(name, _)| !declared(name) && !thermal.contains(&name.as_str()))
     {
         return Err(format!("`{}` has no material property `{name}`", d.name));
     }
     let mut material = Vec::new();
     for v in &d.material_properties.list {
-        if let Some((_, evolution)) = test
+        let (_, evolution) = test
             .material_properties
             .iter()
+            .rev()
             .find(|(name, _)| *name == v.name)
-        {
-            material.push(Source::Evolution(evolution));
-        } else if let Some((_, law)) = laws.iter().find(|(name, _)| *name == v.name) {
-            let inputs = law
-                .description()
-                .inputs
-                .iter()
-                .map(|input| {
-                    given(input).ok_or_else(|| {
-                        format!(
-                            "the input `{input}` of `{}` is not an external state variable",
-                            v.name
-                        )
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            material.push(Source::Law(law, inputs));
-        } else {
-            return Err(format!("the material property `{}` is not given", v.name));
-        }
+            .ok_or_else(|| format!("the material property `{}` is not given", v.name))?;
+        material.push(evolution);
     }
-    let material_values = |t: f64| -> Result<Vec<f64>, String> {
-        material
-            .iter()
-            .map(|source| match source {
-                Source::Evolution(evolution) => Ok(evolution.value(t)),
-                Source::Law(law, inputs) => {
-                    let arguments: Vec<f64> = inputs.iter().map(|e| e.value(t)).collect();
-                    law.evaluate(&arguments)
-                        .map(|e| e.value)
-                        .map_err(|e| e.to_string())
-                }
-            })
-            .collect()
+    // The values of evolutions at a time.
+    let values = |evolutions: &[&Evolution], time: f64| -> Result<Vec<f64>, String> {
+        evolutions.iter().map(|e| e.value(time)).collect()
     };
 
-    // The initial internal state variables: zero unless given.
+    // The initial internal state variables: zero unless given. As MTest, a
+    // name without its index, `omega`, gives the elements of an array,
+    // `omega[0]`, `omega[1]`, …, the same values, or each its own, one after
+    // the other.
     let mut isv0 = vec![0.0; d.internal_state_variables.size];
     for (name, given) in &test.internal_state_variables {
-        let &(_, offset, size) = internal
-            .iter()
-            .find(|(n, _, _)| n == name)
-            .ok_or_else(|| format!("`{}` has no internal state variable `{name}`", d.name))?;
-        if given.len() != size {
+        let element = |n: &str| {
+            n.strip_prefix(name.as_str())
+                .and_then(|index| index.strip_prefix('['))
+                .and_then(|index| index.strip_suffix(']'))
+                .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+        };
+        let selected: Vec<&(String, usize, usize)> =
+            match internal.iter().find(|(n, _, _)| n == name) {
+                Some(variable) => vec![variable],
+                None => internal.iter().filter(|(n, _, _)| element(n)).collect(),
+            };
+        let Some(&&(_, _, size)) = selected.first() else {
             return Err(format!(
-                "`{name}` has {size} components, {} given",
+                "`{}` has no internal state variable `{name}`",
+                d.name
+            ));
+        };
+        let values = if given.len() == size {
+            given.repeat(selected.len())
+        } else {
+            given.clone()
+        };
+        if values.len() != size * selected.len() {
+            return Err(format!(
+                "`{name}` has {} components, {} given",
+                size * selected.len(),
                 given.len()
             ));
         }
-        isv0[offset..offset + size].copy_from_slice(given);
+        for (&(_, offset, size), values) in selected.into_iter().zip(values.chunks(size)) {
+            isv0[offset..offset + size].copy_from_slice(values);
+        }
     }
 
     // The constraints, in MTest's order: those of the file, then those the
@@ -457,12 +405,12 @@ pub fn run(
     // Only when the test gives the temperature and every coefficient.
     let temperature = given("Temperature")
         .filter(|_| small_strain && test.handle_thermal_expansion && coefficients.len() == 3);
-    let thermal_strain = |time: f64| -> Vec<f64> {
+    let thermal_strain = |time: f64| -> Result<Vec<f64>, String> {
         let mut e = vec![0.0; n];
         if let Some(temperature) = temperature {
-            let difference = temperature.value(time) - test.reference_temperature;
+            let difference = temperature.value(time)? - test.reference_temperature;
             for i in 0..3 {
-                e[i] = coefficients[i].value(time) * difference;
+                e[i] = coefficients[i].value(time)? * difference;
             }
             if let (Some(r), Symmetry::Orthotropic) = (&test.rotation, d.symmetry) {
                 behaviour
@@ -470,7 +418,7 @@ pub fn run(
                     .expect("the strain of an orthotropic small strain behaviour rotates");
             }
         }
-        e
+        Ok(e)
     };
 
     // The state at the first time: at rest, or as the test gives it. The
@@ -640,10 +588,13 @@ pub fn run(
         }
         let end = test.times[next];
         let target = (t + dt).min(end);
-        let (material0, material1) = (material_values(t)?, material_values(target)?);
-        let (thermal0, thermal1) = (thermal_strain(t), thermal_strain(target));
-        let external0: Vec<f64> = external.iter().map(|e| e.value(t)).collect();
-        let external1: Vec<f64> = external.iter().map(|e| e.value(target)).collect();
+        let (material0, material1) = (values(&material, t)?, values(&material, target)?);
+        let (thermal0, thermal1) = (thermal_strain(t)?, thermal_strain(target)?);
+        let (external0, external1) = (values(&external, t)?, values(&external, target)?);
+        let imposed = constraints
+            .iter()
+            .map(|(_, _, evolution)| evolution.value(target))
+            .collect::<Result<Vec<f64>, String>>()?;
         // The iterations start from the previous state, or with a linear
         // prediction, as MTest, from its extrapolation along the last step.
         let mut u1 = match &previous {
@@ -654,20 +605,17 @@ pub fn run(
                 .collect(),
             _ => u0.clone(),
         };
-        let mut stress1 = vec![0.0; m];
-        let mut isv1 = isv0.clone();
-        let mut iterations = 0;
-        // With a prediction operator, as MTest, the iterations start from
-        // the state it predicts: the first pass of the loop asks the
-        // behaviour for that operator alone, over a step of 1, and solves
-        // the system it makes with the residual at the beginning of the step,
-        // without counting as an iteration.
-        let mut predicting = match test.prediction {
-            Prediction::Operator(operator) if unknowns > 0 => Some(operator),
-            _ => None,
-        };
-        let outcome = loop {
-            iterations += usize::from(predicting.is_none());
+        // The behaviour integrated over `dt` from the beginning of the step to
+        // the gradients `u1` (the unknowns, but the multipliers), asked for
+        // `integration_type`: the stress and the tangent operator as MTest
+        // assembles them, the energies, and the internal state variables in
+        // `isv1`; or the error of the behaviour when it fails to integrate.
+        type Integrated = (Vec<f64>, Vec<f64>, (f64, f64));
+        let integrate = |u1: &[f64],
+                         dt: f64,
+                         integration_type: IntegrationType,
+                         isv1: &mut [f64]|
+         -> Result<Result<Integrated, rustfront::Error>, String> {
             // The strain the behaviour sees: without the thermal strain, the
             // other components of a wrapped behaviour zero.
             let (mut g0, mut g1) = (u0[..n].to_vec(), u1[..n].to_vec());
@@ -715,11 +663,7 @@ pub fn run(
             // A behaviour that does not compute the energies leaves them as
             // they were at the beginning of the step.
             let mut data = BehaviourData {
-                dt: if predicting.is_some() {
-                    1.0
-                } else {
-                    target - t
-                },
+                dt,
                 rdt: 1.0,
                 k: &mut tangent,
                 speed_of_sound: 0.0,
@@ -737,31 +681,21 @@ pub fn run(
                     gradients: &g1,
                     thermodynamic_forces: &mut forces,
                     material_properties: &material1,
-                    internal_state_variables: &mut isv1,
+                    internal_state_variables: isv1,
                     stored_energy,
                     dissipated_energy,
                     external_state_variables: &external1,
                     ..Default::default()
                 },
             };
-            // A point-wise model, without gradients, computes no operator.
             let options = IntegrationOptions {
-                integration_type: if unknowns == 0 {
-                    IntegrationType::IntegrationNoTangentOperator
-                } else {
-                    predicting.unwrap_or(test.stiffness)
-                },
+                integration_type,
                 compute_speed_of_sound: false,
             };
-            let energies = match behaviour.integrate(&mut data, options) {
-                Ok(_) => (data.s1.stored_energy, data.s1.dissipated_energy),
-                // As MTest, without prediction when the behaviour has none.
-                Err(_) if predicting.is_some() => {
-                    predicting = None;
-                    continue;
-                }
-                Err(e) => break Err(e.to_string()),
-            };
+            if let Err(e) = behaviour.integrate(&mut data, options) {
+                return Ok(Err(e));
+            }
+            let energies = (data.s1.stored_energy, data.s1.dissipated_energy);
             if let Some(r) = &test.rotation {
                 behaviour
                     .rotate(Rotated::ThermodynamicForces, r, Frame::Global, &mut forces)
@@ -774,7 +708,7 @@ pub fn run(
             // respect to the deformation gradient, MTest's unknowns; else the
             // blocks of the tangent operator at their place, those of a
             // wrapped behaviour reduced to the components of the hypothesis.
-            (stress1, k) = if finite_strain {
+            let (stress, k) = if finite_strain {
                 finite_strain::to_cauchy(
                     test.stress_measure,
                     test.finite_strain_tangent_operator,
@@ -796,6 +730,105 @@ pub fn run(
                 forces.truncate(m);
                 (forces, k)
             };
+            Ok(Ok((stress, k, energies)))
+        };
+        let mut stress1 = vec![0.0; m];
+        let mut isv1 = isv0.clone();
+        let mut iterations = 0;
+        // With a prediction operator, as MTest, the iterations start from
+        // the state it predicts: the first pass of the loop asks the
+        // behaviour for that operator alone, over a step of 1, and solves
+        // the system it makes with the residual at the beginning of the step,
+        // without counting as an iteration.
+        let mut predicting = match test.prediction {
+            Prediction::Operator(operator) if unknowns > 0 => Some(operator),
+            _ => None,
+        };
+        let outcome = loop {
+            iterations += usize::from(predicting.is_none());
+            // A point-wise model, without gradients, computes no operator.
+            let integration_type = if unknowns == 0 {
+                IntegrationType::IntegrationNoTangentOperator
+            } else {
+                predicting.unwrap_or(test.stiffness)
+            };
+            let dt = if predicting.is_some() {
+                1.0
+            } else {
+                target - t
+            };
+            let energies;
+            (stress1, k, energies) = match integrate(&u1, dt, integration_type, &mut isv1)? {
+                Ok(integrated) => integrated,
+                // As MTest, without prediction when the behaviour has none.
+                Err(_) if predicting.is_some() => {
+                    predicting = None;
+                    continue;
+                }
+                Err(e) => break Err(e.to_string()),
+            };
+            // As MTest, the consistent tangent operator compared to its
+            // centred finite difference, each gradient perturbed in turn from
+            // the same beginning of the step; the outcome is only reported.
+            if test.compare_tangent
+                && integration_type == IntegrationType::IntegrationConsistentTangentOperator
+            {
+                let mut numerical = vec![0.0; m * n];
+                let mut failed = false;
+                'gradients: for j in 0..n {
+                    let mut stresses = Vec::new();
+                    for perturbation in [test.perturbation, -test.perturbation] {
+                        let mut u = u1.clone();
+                        u[j] += perturbation;
+                        match integrate(&u, dt, integration_type, &mut isv0.clone())? {
+                            Ok((stress, _, _)) => stresses.push(stress),
+                            Err(_) => {
+                                failed = true;
+                                break 'gradients;
+                            }
+                        }
+                    }
+                    for i in 0..m {
+                        numerical[n * i + j] =
+                            (stresses[0][i] - stresses[1][i]) / (2.0 * test.perturbation);
+                    }
+                }
+                // The largest difference, the first one row by row.
+                let (mut error, mut at) = (0.0, (0, 0));
+                for i in 0..m {
+                    for j in 0..n {
+                        let e = (k[n * i + j] - numerical[n * i + j]).abs();
+                        if e > error {
+                            (error, at) = (e, (i, j));
+                        }
+                    }
+                }
+                let matrix = |values: &[f64]| -> String {
+                    let row = |row: &[f64]| -> String {
+                        row.iter()
+                            .map(|v| general(*v))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    };
+                    values.chunks(n).map(row).collect::<Vec<_>>().join("\n")
+                };
+                if failed {
+                    println!("Numerical evalution of tangent operator failed.\n");
+                } else if error > test.tangent_criterion {
+                    println!(
+                        "Comparison to numerical jacobian failed (error : {} for ({},{}), \
+                         criterium {}).\nTangent operator returned by the behaviour : \n{}\n\
+                         Numerical tangent operator (perturbation value : {}) : \n{}",
+                        general(error),
+                        at.0,
+                        at.1,
+                        general(test.tangent_criterion),
+                        matrix(&k),
+                        general(test.perturbation),
+                        matrix(&numerical)
+                    );
+                }
+            }
             // Nothing to solve, as for a point-wise model: MTest integrates
             // once, without Newton iterations.
             if unknowns == 0 {
@@ -827,14 +860,14 @@ pub fn run(
                 residual[row] = stress1[s];
             }
             let mut multiplier = n;
-            for &(kind, c, evolution) in &constraints {
+            for (&(kind, c, _), value) in constraints.iter().zip(&imposed) {
                 match kind {
-                    Imposed::Stress => residual[c] -= evolution.value(target),
+                    Imposed::Stress => residual[c] -= value,
                     Imposed::Strain => {
                         system[unknowns * multiplier + c] -= a;
                         system[unknowns * c + multiplier] -= a;
                         residual[c] -= a * u1[multiplier];
-                        residual[multiplier] -= a * (u1[c] - evolution.value(target));
+                        residual[multiplier] -= a * (u1[c] - value);
                         multiplier += 1;
                     }
                 }
@@ -894,14 +927,13 @@ pub fn run(
             let converged = (iterations > 1 || test.prediction != Prediction::None)
                 && correction <= test.strain_epsilon
                 && largest <= test.stress_epsilon
-                && constraints.iter().all(|&(kind, c, evolution)| match kind {
-                    Imposed::Strain => {
-                        (u1[c] - evolution.value(target)).abs() < test.strain_epsilon
-                    }
-                    Imposed::Stress => {
-                        (stress1[c] - evolution.value(target)).abs() < test.stress_epsilon
-                    }
-                });
+                && constraints
+                    .iter()
+                    .zip(&imposed)
+                    .all(|(&(kind, c, _), value)| match kind {
+                        Imposed::Strain => (u1[c] - value).abs() < test.strain_epsilon,
+                        Imposed::Stress => (stress1[c] - value).abs() < test.stress_epsilon,
+                    });
             if converged {
                 break Ok(energies);
             }
@@ -976,7 +1008,7 @@ pub fn run(
                 {
                     let value = values[index];
                     let expected = match &check.expected {
-                        Expected::Function(function) => Some(function.value(target)),
+                        Expected::Function(function) => Some(function.value(target)?),
                         Expected::Rows(rows) => rows.get(period).copied(),
                     };
                     if !value.is_finite() || expected.is_some_and(|e| !e.is_finite()) {

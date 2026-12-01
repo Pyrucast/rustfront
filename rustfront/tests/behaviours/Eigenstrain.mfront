@@ -1,0 +1,32 @@
+@DSL Default;
+@Behaviour Eigenstrain;
+@Author rustfront contributors;
+@Description {
+  Isotropic linear elasticity with an eigenstrain η, a symmetric tensor
+  given as an external state variable, written for the tests of mtest-rs:
+  σ = λ tr(ε − η) I + 2 μ (ε − η). The array of auxiliary state variables
+  peak keeps the largest values reached by tr(η), peak[0], and by tr(ε),
+  peak[1], from their initial values.
+}
+
+@MaterialProperty stress young;
+young.setGlossaryName("YoungModulus");
+@MaterialProperty real nu;
+nu.setGlossaryName("PoissonRatio");
+
+@ExternalStateVariable StrainStensor eta;
+@AuxiliaryStateVariable strain peak[2];
+
+@ProvidesSymmetricTangentOperator;
+
+@Integrator {
+  const auto lambda = young * nu / ((1 + nu) * (1 - 2 * nu));
+  const auto mu = young / (2 * (1 + nu));
+  const auto e = eto + deto - (eta + deta);
+  sig = lambda * trace(e) * Stensor::Id() + 2 * mu * e;
+  peak[0] = std::max(peak[0], trace(eta + deta));
+  peak[1] = std::max(peak[1], trace(eto + deto));
+  if (computeTangentOperator_) {
+    Dt = lambda * Stensor4::IxI() + 2 * mu * Stensor4::Id();
+  }
+}

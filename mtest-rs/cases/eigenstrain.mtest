@@ -1,0 +1,18 @@
+// The eigenstrain test behaviour in uniaxial strain: EXX held at zero, the
+// other stresses free. The eigenstrain, a symmetric tensor, is given by its
+// six components at once, which the checks name one by one; both elements
+// of the array peak start from 1e-4.
+@OutputFilePrecision 14;
+@Behaviour<generic> 'src/libBehaviour.so' 'Eigenstrain';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@ExternalStateVariable 'Temperature' 293.15;
+@ExternalStateVariable<function> 'eta' {'1e-3*t', '-2e-4*t', '3e-4*t', '5e-4*t', '-1e-4*t', '2e-4*t'};
+@InternalStateVariable 'peak' 1e-4;
+@ImposedStrain 'EXX' 0;
+@Times {0, 1 in 5};
+@Test<function> 'SXX' '-200e9*etaXX' 1e-2;
+@Test<function> {'EYY':'etaYY+0.3*etaXX', 'EZZ':'etaZZ+0.3*etaXX',
+                 'EXY':'etaXY', 'EXZ':'etaXZ', 'EYZ':'etaYZ'} 1e-12;
+@Test<function> {'peak[0]':'max(1e-4, etaXX+etaYY+etaZZ)',
+                 'peak[1]':'max(1e-4, etaYY+etaZZ+0.6*etaXX)'} 1e-15;

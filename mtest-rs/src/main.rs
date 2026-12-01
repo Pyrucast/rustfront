@@ -23,7 +23,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use rustfront::{Behaviour, Hypothesis, MaterialProperty, OutOfBoundsPolicy, Settings};
+use rustfront::{Behaviour, Hypothesis, Settings};
 
 fn main() -> ExitCode {
     let mut files = Vec::new();
@@ -134,17 +134,9 @@ fn main() -> ExitCode {
             let behaviour =
                 unsafe { Behaviour::load(&test.library, &test.behaviour, hypothesis, &settings) }
                     .map_err(|e| e.to_string())?;
-            let mut laws = Vec::new();
-            for (name, library, law) in &test.material_property_laws {
-                // SAFETY: as for the behaviour.
-                let property =
-                    unsafe { MaterialProperty::load(library, law, &[], OutOfBoundsPolicy::None) }
-                        .map_err(|e| e.to_string())?;
-                laws.push((name.clone(), property));
-            }
-            Ok((test, behaviour, laws))
+            Ok((test, behaviour))
         })();
-        let (test, behaviour, laws) = match loaded {
+        let (test, behaviour) = match loaded {
             Ok(loaded) => loaded,
             Err(e) => {
                 eprintln!("mtest-rs: {e}");
@@ -154,7 +146,7 @@ fn main() -> ExitCode {
         };
 
         let start = Instant::now();
-        let outcome = simulation::run(&test, &behaviour, &laws, quiet);
+        let outcome = simulation::run(&test, &behaviour, quiet);
         let duration = start.elapsed().as_secs_f64();
         // The report, as MTest's: one line per check, and under a failed
         // one, a line per failure; or the error that stopped the test.

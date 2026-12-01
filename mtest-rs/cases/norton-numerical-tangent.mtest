@@ -1,0 +1,16 @@
+// The creep of norton-creep.mtest, the tangent operator of the Norton test
+// behaviour compared at each iteration to its finite difference: reported
+// only, the results are the same.
+@OutputFilePrecision 14;
+@Behaviour<generic> 'src/libBehaviour.so' 'Norton';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'NortonCoefficient' 5e-69;
+@MaterialProperty<constant> 'NortonExponent' 8.2;
+@ExternalStateVariable 'Temperature' 293.15;
+@InternalStateVariable 'EquivalentViscoplasticStrain' 0;
+@ImposedStress 'SXX' {0:0, 1:60e6};
+@Times {0, 1 in 5, 100 in 20};
+@CompareToNumericalTangentOperator true;
+@NumericalTangentOperatorPerturbationValue 1e-7;
+@TangentOperatorComparisonCriterion 1e5;

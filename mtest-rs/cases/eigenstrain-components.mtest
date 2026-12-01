@@ -1,0 +1,18 @@
+// The eigenstrain test behaviour in plane strain, EYY held at zero, the
+// other stresses in the plane free; the eigenstrain is given component by
+// component. The elements of the array peak start from their own values.
+@OutputFilePrecision 14;
+@ModellingHypothesis 'PlaneStrain';
+@Behaviour<generic> 'src/libBehaviour.so' 'Eigenstrain';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@ExternalStateVariable 'Temperature' 293.15;
+@ExternalStateVariable<function> 'etaXX' 'min(2e-3*t, 1e-3)';
+@ExternalStateVariable 'etaYY' {0:0, 1:-5e-4};
+@ExternalStateVariable 'etaZZ' 0;
+@ExternalStateVariable<function> 'etaXY' '4e-4*t';
+@InternalStateVariable 'peak' {0, 2e-4};
+@ImposedStrain 'EYY' 0;
+@Times {0, 1 in 4};
+@Test<function> {'EXX':'etaXX+0.3/0.7*etaYY', 'EXY':'etaXY'} 1e-12;
+@Test<function> 'SYY' '-200e9/0.91*etaYY' 1e-2;
