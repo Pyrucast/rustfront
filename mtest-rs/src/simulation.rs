@@ -9,7 +9,7 @@ use rustfront::{
 };
 
 use crate::finite_strain;
-use crate::input::{components, Evolution, Expected, Imposed, Prediction, Test};
+use crate::input::{components, Evolution, Expected, Imposed, Prediction, Test, Wrapper};
 
 /// What a test gives.
 pub struct Results {
@@ -64,7 +64,9 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
     // operator are those of the hypothesis, the other components of the
     // strain zero; each component of its internal state variables is one of
     // its own, named after its component in 3D (`ElasticStrainXX`).
-    if test.tridimensional_wrapper
+    let tridimensional = test.wrapper == Some(Wrapper::SmallStrainTridimensional);
+    let logarithmic = test.wrapper == Some(Wrapper::LogarithmicStrain1D);
+    if tridimensional
         && (!small_strain
             || test.rotation.is_some()
             || matches!(
@@ -78,6 +80,15 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
             d.name
         ));
     }
+    if logarithmic
+        && (!small_strain || test.hypothesis != Hypothesis::AxisymmetricalGeneralisedPlaneStrain)
+    {
+        return Err(format!(
+            "`{}`: the LogarithmicStrain1D wrapper takes a small strain behaviour, in the \
+             AxisymmetricalGeneralisedPlaneStrain hypothesis, as MTest",
+            d.name
+        ));
+    }
     // The components of the gradients and of the thermodynamic forces, as
     // MTest names them: `EXX` and `SXX` for a small strain behaviour, `FXX`
     // and `SXX` for a finite strain one, and for a general behaviour those of
@@ -85,10 +96,15 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
     // results. The variables of the behaviour have the components of the
     // hypothesis it is loaded for, 3D for a wrapped one.
     let (gradients, forces, quantities) = match d.behaviour_type {
+        // With LogarithmicStrain1D, MTest sees a finite strain behaviour.
         BehaviourType::SmallStrain => (
             components("E", VariableType::Stensor, test.hypothesis),
             components("S", VariableType::Stensor, test.hypothesis),
-            ["strain", "stress"],
+            if logarithmic {
+                ["deformation gradient", "Cauchy stress"]
+            } else {
+                ["strain", "stress"]
+            },
         ),
         BehaviourType::FiniteStrain => (
             components("F", VariableType::Tensor, test.hypothesis),
@@ -164,7 +180,7 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
     for v in &d.internal_state_variables.list {
         let names = components(&v.name, v.variable_type, d.hypothesis);
         checked.extend(names.iter().cloned());
-        if test.tridimensional_wrapper {
+        if tridimensional {
             internal.extend(
                 names
                     .iter()
@@ -176,7 +192,7 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
         }
         for (j, name) in names.into_iter().enumerate() {
             columns.push(
-                if test.tridimensional_wrapper || v.variable_type == VariableType::Scalar {
+                if tridimensional || v.variable_type == VariableType::Scalar {
                     name
                 } else {
                     format!(
@@ -603,16 +619,34 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
         // the gradients `u1` (the unknowns, but the multipliers), asked for
         // `integration_type`: the stress and the tangent operator as MTest
         // assembles them, the energies, and the internal state variables in
-        // `isv1`; or the error of the behaviour when it fails to integrate.
+        // `isv1`; or why the behaviour fails to integrate.
         type Integrated = (Vec<f64>, Vec<f64>, (f64, f64));
         let integrate = |u1: &[f64],
                          dt: f64,
                          integration_type: IntegrationType,
                          isv1: &mut [f64]|
-         -> Result<Result<Integrated, rustfront::Error>, String> {
+         -> Result<Result<Integrated, String>, String> {
+            // LogarithmicStrain1D gives the behaviour the logarithmic strains
+            // ln(1 + ε), the thermal strain included, and the stress dual to
+            // them, (1 + ε)·P, as MTest's wrapper, which fails when 1 + ε is
+            // not positive.
+            if logarithmic
+                && u0[..n]
+                    .iter()
+                    .chain(&u1[..n])
+                    .chain(&thermal0)
+                    .chain(&thermal1)
+                    .any(|e| 1.0 + e < f64::EPSILON)
+            {
+                return Ok(Err(
+                    "LogarithmicStrain1D: a strain is not above -1".to_owned()
+                ));
+            }
+            let strain = |e: &f64| if logarithmic { e.ln_1p() } else { *e };
             // The strain the behaviour sees: without the thermal strain, the
             // other components of a wrapped behaviour zero.
-            let (mut g0, mut g1) = (u0[..n].to_vec(), u1[..n].to_vec());
+            let mut g0: Vec<f64> = u0[..n].iter().map(strain).collect();
+            let mut g1: Vec<f64> = u1[..n].iter().map(strain).collect();
             g0.resize(d.gradients.size, 0.0);
             g1.resize(d.gradients.size, 0.0);
             for (g, e) in g0
@@ -620,12 +654,18 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
                 .zip(&thermal0)
                 .chain(g1.iter_mut().zip(&thermal1))
             {
-                *g -= e;
+                *g -= strain(e);
             }
             // For finite strain, the stress the behaviour expects, from the
             // Cauchy stress.
             let mut sig0 = if finite_strain {
                 finite_strain::from_cauchy(test.stress_measure, &stress0, &g0)
+            } else if logarithmic {
+                stress0
+                    .iter()
+                    .zip(&u0[..n])
+                    .map(|(s, e)| s * (1.0 + e))
+                    .collect()
             } else {
                 stress0.clone()
             };
@@ -687,7 +727,7 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
                 compute_speed_of_sound: false,
             };
             if let Err(e) = behaviour.integrate(&mut data, options) {
-                return Ok(Err(e));
+                return Ok(Err(e.to_string()));
             }
             let energies = (data.s1.stored_energy, data.s1.dissipated_energy);
             if let Some(r) = &test.rotation {
@@ -702,7 +742,7 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
             // respect to the deformation gradient, MTest's unknowns; else the
             // blocks of the tangent operator at their place, those of a
             // wrapped behaviour reduced to the components of the hypothesis.
-            let (stress, k) = if finite_strain {
+            let (mut stress, mut k) = if finite_strain {
                 finite_strain::to_cauchy(
                     test.stress_measure,
                     test.finite_strain_tangent_operator,
@@ -724,6 +764,38 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
                 forces.truncate(m);
                 (forces, k)
             };
+            // LogarithmicStrain1D: back to the first Piola-Kirchhoff stress
+            // and its derivative with respect to ε, as MTest's wrapper, from
+            // the strain and the stress at the beginning of the step for a
+            // prediction operator.
+            if logarithmic {
+                for (s, e) in stress.iter_mut().zip(&u1[..n]) {
+                    *s /= 1.0 + e;
+                }
+                if integration_type != IntegrationType::IntegrationNoTangentOperator {
+                    let prediction = matches!(
+                        integration_type,
+                        IntegrationType::PredictionElasticOperator
+                            | IntegrationType::PredictionSecantOperator
+                            | IntegrationType::PredictionTangentOperator
+                    );
+                    let (e, s) = if prediction {
+                        (&u0[..n], &stress0[..])
+                    } else {
+                        (&u1[..n], &stress[..])
+                    };
+                    for i in 0..n {
+                        for j in 0..n {
+                            let v = &mut k[n * i + j];
+                            *v = if i == j {
+                                (-s[i] + *v / (1.0 + e[i])) / (1.0 + e[i])
+                            } else {
+                                *v / ((1.0 + e[i]) * (1.0 + e[j]))
+                            };
+                        }
+                    }
+                }
+            }
             Ok(Ok((stress, k, energies)))
         };
         let mut stress1 = vec![0.0; m];
@@ -759,7 +831,7 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
                     predicting = None;
                     continue;
                 }
-                Err(e) => break Err(e.to_string()),
+                Err(e) => break Err(e),
             };
             // As MTest, the consistent tangent operator compared to its
             // centred finite difference, each gradient perturbed in turn from
@@ -830,10 +902,11 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
             }
             // The prediction solves with the stress at the beginning of the
             // step, minus, for a small strain behaviour, the increment of
-            // the thermal strain through the operator.
+            // the thermal strain through the operator; not with
+            // LogarithmicStrain1D, a finite strain behaviour for MTest.
             if predicting.is_some() {
                 stress1.clone_from(&stress0);
-                if small_strain {
+                if small_strain && !logarithmic {
                     for (i, s) in stress1.iter_mut().enumerate() {
                         for j in 0..n {
                             *s -= k[n * i + j] * (thermal1[j] - thermal0[j]);

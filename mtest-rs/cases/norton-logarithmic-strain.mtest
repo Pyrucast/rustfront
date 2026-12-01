@@ -1,0 +1,13 @@
+// Creep of the Norton test behaviour with MTest's LogarithmicStrain1D
+// wrapper, in large strain: stretched to 1.3 times its length along r, then
+// held, free along z and θ.
+@OutputFilePrecision 14;
+@ModellingHypothesis 'AxisymmetricalGeneralisedPlaneStrain';
+@Behaviour<generic, LogarithmicStrain1D> 'src/libBehaviour.so' 'Norton';
+@MaterialProperty<constant> 'YoungModulus' 200e9;
+@MaterialProperty<constant> 'PoissonRatio' 0.3;
+@MaterialProperty<constant> 'NortonCoefficient' 5e-69;
+@MaterialProperty<constant> 'NortonExponent' 8.2;
+@ExternalStateVariable 'Temperature' 293.15;
+@ImposedStrain 'ERR' {0:0, 1:0.3, 100:0.3};
+@Times {0, 1 in 5, 100 in 20};

@@ -20,6 +20,21 @@ pub enum Imposed {
     Stress,
 }
 
+/// MTest's behaviour wrappers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrapper {
+    /// `SmallStrainTridimensionalBehaviourWrapper`: a small strain behaviour
+    /// loaded in 3D, used in the hypothesis of the test, its other components
+    /// of the strain zero.
+    SmallStrainTridimensional,
+    /// `LogarithmicStrain1D`: a small strain behaviour in the
+    /// axisymmetrical generalised plane strain hypothesis, given the
+    /// logarithmic strain ln(1 + ε) and the stress dual to it, MTest's
+    /// unknowns being the engineering strain ε = F − 1 and the first
+    /// Piola-Kirchhoff stress.
+    LogarithmicStrain1D,
+}
+
 /// Where the iterations of a step start, `@PredictionPolicy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prediction {
@@ -109,10 +124,8 @@ pub struct Test {
     /// the identity as the behaviour.
     pub initial_gradients: Option<Vec<f64>>,
     pub initial_stress: Option<Vec<f64>>,
-    /// `@Behaviour<generic, SmallStrainTridimensionalBehaviourWrapper>`: a
-    /// small strain behaviour loaded in 3D, used in the hypothesis of the
-    /// test, its other components of the strain zero.
-    pub tridimensional_wrapper: bool,
+    /// The wrapper of `@Behaviour<generic, wrapper>`: `None` without.
+    pub wrapper: Option<Wrapper>,
     pub prediction: Prediction,
     /// Whether mtest-rs computes, as MTest, the thermal strain of a small
     /// strain behaviour: `@HandleThermalExpansion`, true by default.
@@ -429,7 +442,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
         finite_strain_tangent_operator: FiniteStrainTangentOperator::CauchyByDeformationGradient,
         initial_gradients: None,
         initial_stress: None,
-        tridimensional_wrapper: false,
+        wrapper: None,
         prediction: Prediction::None,
         handle_thermal_expansion: true,
         reference_temperature: 293.15,
@@ -519,13 +532,16 @@ pub fn parse(source: &str) -> Result<Test, String> {
                          (`@Behaviour<generic> 'library' 'behaviour';`)"
                     ));
                 }
-                test.tridimensional_wrapper = match wrapper.as_deref() {
-                    None => false,
-                    Some("SmallStrainTridimensionalBehaviourWrapper") => true,
+                test.wrapper = match wrapper.as_deref() {
+                    None => None,
+                    Some("SmallStrainTridimensionalBehaviourWrapper") => {
+                        Some(Wrapper::SmallStrainTridimensional)
+                    }
+                    Some("LogarithmicStrain1D") => Some(Wrapper::LogarithmicStrain1D),
                     Some(other) => {
                         return Err(format!(
-                            "line {line}: the behaviour wrapper `{other}` is not supported, only \
-                             `SmallStrainTridimensionalBehaviourWrapper`"
+                            "line {line}: MTest has no behaviour wrapper `{other}` \
+                             (`SmallStrainTridimensionalBehaviourWrapper` or `LogarithmicStrain1D`)"
                         ))
                     }
                 };
@@ -1253,6 +1269,38 @@ mod tests {
                 acceleration.period
             ),
             (Algorithm::Cast3M, 4, 3)
+        );
+    }
+
+    #[test]
+    fn wrappers_are_mtest_s() {
+        for (wrapper, expected) in [
+            (
+                "SmallStrainTridimensionalBehaviourWrapper",
+                Ok(Some(Wrapper::SmallStrainTridimensional)),
+            ),
+            (
+                "LogarithmicStrain1D",
+                Ok(Some(Wrapper::LogarithmicStrain1D)),
+            ),
+            (
+                "LogarithmicStrain",
+                Err("line 1: MTest has no behaviour wrapper `LogarithmicStrain`".to_owned()),
+            ),
+        ] {
+            let source =
+                format!("@Behaviour<generic, {wrapper}> 'src/libBehaviour.so' 'Norton';\n@Times {{0, 1}};\n");
+            let wrapper = parse(&source).map(|test| test.wrapper);
+            match (&wrapper, &expected) {
+                (Err(error), Err(message)) => assert!(error.starts_with(message), "{error}"),
+                _ => assert_eq!(wrapper, expected),
+            }
+        }
+        assert_eq!(
+            parse(&format!("{HEADER}@Times {{0, 1}};\n"))
+                .unwrap()
+                .wrapper,
+            None
         );
     }
 

@@ -72,18 +72,16 @@ same JUnit report; their results compare so:
 
 | Outcome                                                         | generic | Cast3M | other interfaces | accelerations |
 |-----------------------------------------------------------------|--------:|-------:|-----------------:|--------------:|
-| mtest-rs and MTest agree to 1e-12                               |    1066 |    364 |              611 |           637 |
+| mtest-rs and MTest agree to 1e-12                               |    1066 |    372 |              619 |           647 |
 | agree to 1e-9: round-off amplified (numerical Jacobian, accelerations) | 43 |  23 |               26 |           142 |
 | agree to 1e-12, but for zeros of round-off: free stresses in MPa |      1 |      0 |                0 |             0 |
 | both fail, as the test expects                                  |      10 |     11 |               34 |             0 |
-| differ: finite strain mistakes of MTest 5.1, round-off          |      89 |     14 |               21 |            68 |
-| mtest-rs fails: a feature it lacks                              |       0 |      8 |                8 |            16 |
+| differ: finite strain mistakes of MTest 5.1, round-off          |      89 |     14 |               21 |            74 |
 | mtest-rs fails a check of the test: finite strain, see below    |       0 |      1 |                0 |             9 |
 | a port MTest fails                                              |       0 |     23 |               22 |           137 |
 | not portable                                                    |       0 |     57 |                0 |           170 |
 
-mtest-rs lacks, for now, the `LogarithmicStrain1D` behaviour wrapper (32
-cases).
+No test fails for a feature of MTest that mtest-rs lacks.
 
 A test is not portable when its behaviour uses one of the finite strain
 strategies of the Cast3M interface (175 cases), when the generic behaviour
@@ -98,12 +96,12 @@ material property of thermal expansion the Cast3M interface adds to a finite
 strain behaviour; 4 do not converge, 11 fail a check of the test, and 2,
 tests of an interface's policy for out of bounds values, do not fail.
 
-Of the 192 cases which differ, 159 are finite strain ones: the 88 cases of
+Of the 198 cases which differ, 159 are finite strain ones: the 88 cases of
 the generic interface and 71 ports, with loose criteria that MTest 5.1's
 residual makes stop elsewhere; with tight criteria, both agree to 1e-9. The
 others are round-off: GursonTvergaardNeedlemanPlasticFlow, which has a
 numerical Jacobian, and UnilateralMazars, a damage behaviour (7 cases, with
-the same iterations at every step), and 26 cases with tens of accelerated
+the same iterations at every step), and 32 cases with tens of accelerated
 iterations per step. In 10 finite strain ports with a loose criterion,
 castem's mieheapellambrechtlogarithmicstrainnortoncreep-uniaxialloading-3-3D
 and 9 of the acceleration algorithms, mtest-rs misses a check of the test,

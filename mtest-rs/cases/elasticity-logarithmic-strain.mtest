@@ -1,0 +1,26 @@
+// The elasticity test behaviour with MTest's LogarithmicStrain1D wrapper,
+// which gives it the logarithmic strain ln(1 + ε) and the stress dual to it,
+// MTest solving for the engineering strain ε and the first Piola-Kirchhoff
+// stress: stretched to 1.5 times its length along z, heated by 200 K, free
+// across, each step starting from the elastic prediction. In logarithmic
+// strain, the elastic strain along z is l = ln(1 + EZZ) − ln(1 + αΔT), so
+// that SZZ = E·l/(1 + EZZ) and ln(1 + ERR) = ln(1 + αΔT) − ν·l.
+@OutputFilePrecision 14;
+@ModellingHypothesis 'AxisymmetricalGeneralisedPlaneStrain';
+@Behaviour<generic, LogarithmicStrain1D> 'src/libBehaviour.so' 'Elasticity';
+@PredictionPolicy 'ElasticPrediction';
+@Real 'E' 200e9;
+@Real 'nu' 0.3;
+@Real 'a' 1.2e-5;
+@MaterialProperty<constant> 'YoungModulus' 'E';
+@MaterialProperty<constant> 'PoissonRatio' 'nu';
+@MaterialProperty<constant> 'ThermalExpansion' 'a';
+@Real 'ThermalExpansionReferenceTemperature' 293.15;
+@ExternalStateVariable 'Temperature' {0:293.15, 1:493.15};
+@ImposedStrain 'EZZ' {0:0, 1:0.5};
+@Times {0, 1 in 5};
+@Test<function> 'SZZ' 'E*(log(1+EZZ)-log(1+a*(Temperature-293.15)))/(1+EZZ)' 1e-2;
+@Test<function> {
+  'ERR':'exp(log(1+a*(Temperature-293.15))-nu*(log(1+EZZ)-log(1+a*(Temperature-293.15))))-1',
+  'ETT':'exp(log(1+a*(Temperature-293.15))-nu*(log(1+EZZ)-log(1+a*(Temperature-293.15))))-1'
+} 1e-12;
