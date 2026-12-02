@@ -10,7 +10,7 @@ version:
 
 - [`rustfront`](rustfront), the library: it loads the libraries generated with
   MFront's `generic` interface and integrates a behaviour at one material
-  point, with no [MGIS] and no C or C++ build dependency. Its
+  point, with no C or C++ build dependency. Its
   [README](rustfront/README.md) presents the API through a minimal example.
 - [`mtest-rs`](mtest-rs), the command line tool: an unofficial, independent
   reimplementation of a subset of MTest built on `rustfront`, which reads the
@@ -162,4 +162,3 @@ for inclusion in this work by you, as defined in the Apache-2.0 license, shall
 be dual licensed as above, without any additional terms or conditions.
 
 [MFront]: https://thelfer.github.io/tfel/web/index.html
-[MGIS]: https://github.com/thelfer/MFrontGenericInterfaceSupport

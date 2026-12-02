@@ -10,7 +10,7 @@ readme = "README.md"
 # crates.io searches the name, the description and the keywords. The name does
 # not contain "mfront": the description and the first keyword are what makes
 # the crate show up for whoever types "mfront".
-description = "Evaluate MFront material behaviours (constitutive laws) at a material point, in pure Rust, without MGIS or any C++ build dependency"
+description = "Evaluate MFront material behaviours (constitutive laws) at a material point, in pure Rust, without any C++ build dependency"
 keywords = ["mfront", "tfel", "mechanics", "material", "fem"]
 categories = ["science", "simulation", "api-bindings"]
 
