@@ -915,10 +915,13 @@ impl Behaviour {
             });
         }
         let m = r.matrix;
-        let matrix = if to == native {
-            m.concat()
+        // The 9 values of the matrix, by rows, or transposed: an array, as
+        // the size is known — `rotate` runs once per point of every array it
+        // turns, and a `Vec` here would allocate at every one of those calls.
+        let matrix: [f64; 9] = if to == native {
+            std::array::from_fn(|k| m[k / 3][k % 3])
         } else {
-            (0..9).map(|k| m[k % 3][k / 3]).collect()
+            std::array::from_fn(|k| m[k % 3][k / 3])
         };
         let values = values.as_mut_ptr();
         // SAFETY: MFront exports the function with the signature of
