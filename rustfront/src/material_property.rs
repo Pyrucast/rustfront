@@ -207,9 +207,15 @@ impl MaterialProperty {
         // The input whose bounds were crossed: its rank, from 1, whose sign is
         // not reliable.
         let input = (status.bounds_status.unsigned_abs() as usize).checked_sub(1);
-        let message = CStr::from_bytes_until_nul(&status.msg)
-            .map(|m| m.to_string_lossy().trim_end().to_owned())
-            .unwrap_or_default();
+        // The message the library left, NUL-terminated: the failures carry it
+        // in their error, the successes drop it, hence the read only in the
+        // failures — the Warning policy writes one to a status 1, and an
+        // allocation on a successful call would be paid at every evaluation.
+        let message = || {
+            CStr::from_bytes_until_nul(&status.msg)
+                .map(|m| m.to_string_lossy().trim_end().to_owned())
+                .unwrap_or_default()
+        };
         match status.status {
             0 | 1 => Ok(Evaluation {
                 value,
@@ -220,9 +226,10 @@ impl MaterialProperty {
                     .and_then(|i| self.description.inputs.get(i))
                     .cloned()
                     .unwrap_or_default(),
-                message,
+                message: message(),
             }),
             code => {
+                let message = message();
                 let message = match code {
                     _ if !message.is_empty() => message,
                     -3 => format!("error {} of the C library", status.c_error_number),
