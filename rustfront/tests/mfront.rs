@@ -2,10 +2,11 @@
 //! `mfront` when the tests start. Without `mfront` in the `PATH`, the tests
 //! fail: they never pass without checking anything.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+mod common;
 
+use std::process::Command;
+
+use common::library;
 use rustfront::{
     Behaviour, BehaviourData, BehaviourType, Bounds, Error, FinalState,
     FiniteStrainTangentOperator, Frame, Hypothesis, InitialState, IntegrationOptions,
@@ -18,41 +19,6 @@ const POISSON: f64 = 0.3;
 const LAMBDA: f64 = YOUNG * POISSON / ((1.0 + POISSON) * (1.0 - 2.0 * POISSON));
 const MU: f64 = YOUNG / (2.0 * (1.0 + POISSON));
 const TEMPERATURE: [f64; 1] = [293.15];
-
-/// The library `name` (`Behaviour` for the behaviours and models,
-/// `GenericMaterialLaw` for the material properties), compiled by `mfront`,
-/// once for all the tests, from every source of `tests/behaviours`.
-fn library(name: &str) -> PathBuf {
-    static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
-    let directory = DIRECTORY.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("behaviours");
-        std::fs::create_dir_all(&dir).unwrap();
-        let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/behaviours");
-        let sources = std::fs::read_dir(sources)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|e| e == "mfront"));
-        let output = Command::new("mfront")
-            .args(["--obuild", "--interface=generic"])
-            .args(sources)
-            .current_dir(&dir)
-            .output()
-            .unwrap_or_else(|e| {
-                panic!(
-                    "cannot run `mfront` ({e}): these tests need MFront (TFEL ≥ 5.1.0) in the PATH"
-                )
-            });
-        assert!(
-            output.status.success(),
-            "mfront failed:\n{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        dir.join("src")
-    });
-    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-    directory.join(format!("{prefix}{name}{suffix}"))
-}
 
 /// Loads the behaviour or model `name`.
 fn load(name: &str, hypothesis: Hypothesis, settings: &Settings) -> Result<Behaviour, Error> {
