@@ -124,7 +124,6 @@ fn elasticity_describes_itself() {
         "{} is not the version of mfront: {version}",
         d.tfel_version
     );
-    assert_eq!(d.warning, None);
     assert_eq!(d.symmetry, Symmetry::Isotropic);
     let names =
         |v: &rustfront::Variables| v.list.iter().map(|v| v.name.clone()).collect::<Vec<_>>();

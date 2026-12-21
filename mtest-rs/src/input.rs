@@ -609,9 +609,6 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     MaterialProperty::load(&library, &function, &[], OutOfBoundsPolicy::None)
                 }
                 .map_err(|e| format!("line {line}: {e}"))?;
-                if let Some(warning) = &law.description().warning {
-                    eprintln!("mtest-rs: warning: {warning}");
-                }
                 let inputs = law.description().inputs.iter();
                 let inputs = inputs.map(|i| Expression::Variable(i.clone())).collect();
                 let evolution = Evolution::Law(Rc::new(law), inputs);
