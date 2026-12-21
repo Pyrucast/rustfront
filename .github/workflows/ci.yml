@@ -25,8 +25,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The oldest TFEL rustfront supports: always tested.
-  MINIMUM_TFEL: '5.1.0'
+  # The oldest TFEL whose libraries load without a warning: always tested.
+  MINIMUM_TFEL: '5.2.0'
 
 jobs:
   # The TFEL versions to test: the minimum, and the latest stable one, found

@@ -25,7 +25,7 @@ pub fn library(name: &str) -> PathBuf {
             .output()
             .unwrap_or_else(|e| {
                 panic!(
-                    "cannot run `mfront` ({e}): these tests need MFront (TFEL ≥ 5.1.0) in the PATH"
+                    "cannot run `mfront` ({e}): these tests need MFront (TFEL ≥ 5.2.0) in the PATH"
                 )
             });
         assert!(

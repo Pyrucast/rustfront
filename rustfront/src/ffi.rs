@@ -1,6 +1,6 @@
 //! The C ABI of MFront's `generic` interface, transcribed from the headers
 //! `MFront/GenericBehaviour/State.h` and `MFront/GenericBehaviour/BehaviourData.h`
-//! of TFEL 5.1 (`mfront_gb_real` is `double`).
+//! of TFEL 5.2 (`mfront_gb_real` is `double`).
 //!
 //! Nothing here is checked: [`crate::Behaviour::integrate`] validates every
 //! array length before building these structures.
@@ -87,13 +87,14 @@ pub(crate) type SetOutOfBoundsPolicyFn = unsafe extern "C" fn(c_int);
 pub(crate) struct OutputStatus {
     /// 0: evaluated; 1: evaluated, an input out of its bounds; negative: no
     /// value (-1 bounds, -2 C++ exception, -3 error of the C library, -4 value
-    /// not finite, -5 wrong number of arguments).
+    /// not finite, -5 wrong number of arguments, -6 invalid parameters file).
     pub(crate) status: c_int,
     /// `errno`, when `status` is -3.
     pub(crate) c_error_number: c_int,
-    /// The rank, from 1, of an input out of its bounds, 0 when there is none.
-    /// Its sign is not reliable: TFEL 5.1 sets -1 for a bound crossed with
-    /// the strict policy, not only for a physical bound.
+    /// The rank, from 1, of an input out of its bounds, 0 when there is none;
+    /// the output comes after the inputs.
+    /// It is negative when the evaluation failed: a physical bound, or a
+    /// bound with the strict policy.
     pub(crate) bounds_status: c_int,
     /// The message, NUL-terminated.
     pub(crate) msg: [u8; ERROR_MESSAGE_SIZE],

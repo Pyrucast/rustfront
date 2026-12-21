@@ -4,11 +4,13 @@
 @Description {
   A material property written for the tests of rustfront: a Young modulus
   decreasing linearly with the temperature, E = E0 (1 - k (T - 293.15)),
-  with two parameters, bounds and physical bounds on the temperature.
+  with two parameters, bounds and physical bounds on the temperature, and
+  bounds on the result.
 }
 
 @Output stress E;
 E.setGlossaryName("YoungModulus");
+@Bounds E in [0:250e9];
 @Input temperature T;
 T.setGlossaryName("Temperature");
 @PhysicalBounds T in [0:*[;

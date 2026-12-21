@@ -116,7 +116,7 @@ fn elasticity_describes_itself() {
     let d = behaviour.description();
     assert_eq!(d.name, "Elasticity");
     assert_eq!(d.hypothesis, Hypothesis::Tridimensional);
-    // The version of the `mfront` that compiled the library: `Version : 5.1.0`.
+    // The version of the `mfront` that compiled the library: `Version : 5.2.0`.
     let output = Command::new("mfront").arg("--version").output().unwrap();
     let version = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -124,6 +124,7 @@ fn elasticity_describes_itself() {
         "{} is not the version of mfront: {version}",
         d.tfel_version
     );
+    assert_eq!(d.warning, None);
     assert_eq!(d.symmetry, Symmetry::Isotropic);
     let names =
         |v: &rustfront::Variables| v.list.iter().map(|v| v.name.clone()).collect::<Vec<_>>();
@@ -885,6 +886,19 @@ fn material_properties_are_evaluated() {
         "{negative:?}"
     );
 
+    // The value is bounded by [0:250e9]: its rank follows the inputs'.
+    let warned = young(&[("E0", 300e9)], OutOfBoundsPolicy::Warning)
+        .unwrap()
+        .evaluate(&[293.15])
+        .unwrap();
+    assert_close(warned.value, 300e9);
+    assert_eq!(warned.out_of_bounds, Some(1));
+    let above = strict.evaluate(&[293.15]);
+    assert!(
+        matches!(&above, Err(Error::OutOfBounds { input, .. }) if input == "YoungModulus"),
+        "{above:?}"
+    );
+
     // Mistakes.
     assert!(matches!(
         strict.evaluate(&[]),
@@ -1287,6 +1301,36 @@ fn finite_strain_rotations_follow_the_settings() {
 }
 
 #[test]
+fn vectors_are_rotated() {
+    let behaviour = load(
+        "OrthotropicHeatConduction",
+        Hypothesis::Tridimensional,
+        &Settings::default(),
+    )
+    .unwrap();
+    // The first material axis a in the global frame is the vector (1, 0, 0)
+    // in the material one, over two points, the second one twice as long.
+    let (r, a) = oblique();
+    let mut gradients = [a, a.map(|x| 2.0 * x)].concat();
+    behaviour
+        .rotate(Rotated::Gradients, &r, Frame::Material, &mut gradients)
+        .unwrap();
+    assert_all_close(&gradients, &[1.0, 0.0, 0.0, 2.0, 0.0, 0.0], 1e-15);
+    let mut fluxes = [1.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+    behaviour
+        .rotate(Rotated::ThermodynamicForces, &r, Frame::Global, &mut fluxes)
+        .unwrap();
+    assert_all_close(&fluxes, &[a, a.map(|x| 2.0 * x)].concat(), 1e-15);
+    // dj/dg, 1-1 in the material frame: a⊗a in the global one, by rows.
+    let mut k = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    behaviour
+        .rotate(Rotated::TangentOperator, &r, Frame::Global, &mut k)
+        .unwrap();
+    let expected: Vec<f64> = a.iter().flat_map(|i| a.map(|j| i * j)).collect();
+    assert_all_close(&k, &expected, 1e-15);
+}
+
+#[test]
 fn rotations_are_refused_when_unavailable() {
     let (r, _) = oblique();
     let isotropic = load(
@@ -1298,17 +1342,6 @@ fn rotations_are_refused_when_unavailable() {
     let refused = isotropic.rotate(Rotated::Gradients, &r, Frame::Material, &mut [0.0; 6]);
     assert!(
         matches!(refused, Err(Error::NotOrthotropic { .. })),
-        "{refused:?}"
-    );
-    let vectors = load(
-        "OrthotropicHeatConduction",
-        Hypothesis::Tridimensional,
-        &Settings::default(),
-    )
-    .unwrap();
-    let refused = vectors.rotate(Rotated::Gradients, &r, Frame::Material, &mut [0.0; 3]);
-    assert!(
-        matches!(&refused, Err(Error::UnsupportedRotation { variable, .. }) if variable == "TemperatureGradient"),
         "{refused:?}"
     );
     let orthotropic = load(

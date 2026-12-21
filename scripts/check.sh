@@ -5,7 +5,7 @@
 # usage: scripts/check.sh [fmt|clippy|test|doc|compare|package|msrv|all]
 #
 # `all` (the default) runs every check. `test`, `compare` and `package` need
-# mfront and mtest (TFEL 5.1.0 or later) in the PATH; `msrv` needs the Rust
+# mfront and mtest (TFEL 5.2.0 or later) in the PATH; `msrv` needs the Rust
 # toolchain of the `rust-version` of Cargo.toml (rustup toolchain install 1.88).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,12 +24,13 @@ case "$check" in
     # (`registry/src/-<hash>/`), and what it compiled from them, and reuses
     # both while the version does not change: mtest-rs would be checked
     # against an older rustfront. Hence those unpacked crates removed, and a
-    # fresh target directory.
+    # fresh target directory, also for the build directory that the
+    # configuration of the user may set elsewhere (`build.build-dir`).
     package)
         rm -rf "${CARGO_HOME:-$HOME/.cargo}"/registry/src/-*/{rustfront,mtest-rs}-*
         target=$(mktemp -d)
         trap 'rm -rf "$target"' EXIT
-        CARGO_TARGET_DIR="$target" cargo publish --workspace --dry-run --allow-dirty
+        CARGO_TARGET_DIR="$target" CARGO_BUILD_BUILD_DIR="$target" cargo publish --workspace --dry-run --allow-dirty
         ;;
     # The minimum Rust version is read where it is declared.
     msrv)

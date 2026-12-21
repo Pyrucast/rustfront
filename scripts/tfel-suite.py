@@ -5,7 +5,7 @@ usage: tfel-suite.py <TFEL sources> [--work DIR] [--jobs N] [--filter REGEX]
                      [--skip-build] [--timeout SECONDS]
 
 The TFEL sources are those of the TFEL in the PATH (a checkout of the tag
-TFEL-5.1.0 for TFEL 5.1.0). The script reads the CMakeLists.txt of every
+TFEL-5.2.0 for TFEL 5.2.0). The script reads the CMakeLists.txt of every
 directory of mfront/tests/behaviours whose tests run MTest on one .mtest
 file (test_generic, test_castem, test_aster, test_uanderson, ...): the
 behaviours of their libraries, all compiled here with mfront's generic
@@ -189,29 +189,30 @@ def run(case, finite_strain, directory, file, reference, will_fail, environment,
     if interface:
         text = text.replace("@interface@", interface)
     ported = directory != "generic"
-    behaviour = re.search(r"@Behaviour<([^>,]+)(,[^>]*)?>\s*\S+\s+'(\w+)'", text)
-    name = behaviour.group(3) if behaviour else None
+    behaviour = re.search(r"@(Behaviour|Model)<([^>,]+)(,[^>]*)?>\s*\S+\s+'(\w+)'", text)
+    name = behaviour.group(4) if behaviour else None
     if ported:
-        function = behaviour.group(3).lower()
+        function = behaviour.group(4).lower()
         candidates = [function, re.sub(r"^(umat|aster|cyrano)", "", function)]
         candidates += [re.sub(r"_(3d|axis|pstrain|pstress)$", "", c) for c in candidates]
         name = next((behaviour_names[c][0] for c in candidates if c in behaviour_names), None)
         if not name:
-            return "not portable", f"no generic behaviour for `{behaviour.group(3)}`"
+            return "not portable", f"no generic behaviour for `{behaviour.group(4)}`"
         # Cast3M's interface handles plane stress for the behaviours which
         # do not.
         hypothesis = re.search(r"@ModellingHypothesis\s+'(\w+)'", text)
         hypothesis = hypothesis.group(1) if hypothesis else "Tridimensional"
         if f"{name}_{hypothesis}" not in symbols:
             return "not portable", f"`{name}` does not support the hypothesis `{hypothesis}`"
-        port = f"@Behaviour<generic{behaviour.group(2) or ''}> \"{library}\" '{name}'"
+        port = f"@{behaviour.group(1)}<generic{behaviour.group(3) or ''}> \"{library}\" '{name}'"
         # MTest's default stiffness is, for the behaviours of the Cast3M
         # interface, the elastic one it computes from their material
         # properties, which the generic interface lacks, and, for those of
         # Abaqus/Explicit, the elastic one: the elastic one of the behaviour
         # in both cases, the generic default being the consistent tangent
-        # operator.
-        if behaviour.group(1) in ("umat", "castem", "abaqus_explicit") and "@StiffnessMatrixType" not in text:
+        # operator. A model has none.
+        elastic = behaviour.group(1) == "Behaviour" and behaviour.group(2) in ("umat", "castem", "abaqus_explicit")
+        if elastic and "@StiffnessMatrixType" not in text:
             port += ";\n@StiffnessMatrixType 'Elastic'"
         text = text[: behaviour.start()] + port + text[behaviour.end() :]
         # The material properties the interface adds (`MassDensity`, ...)
@@ -323,16 +324,6 @@ def run(case, finite_strain, directory, file, reference, will_fail, environment,
         compare = [sys.executable, "-I", str(root / "scripts" / "compare.py"), "--rtol", rtol, "--atol", "1e-20"]
         if execute([*compare, "--zero", zero, f"{stem}.res", f"{stem}-rs.res"])[0] == 0:
             return kind, ""
-    # Two mistakes of the MTest of TFEL 5.1 in finite strain: it converts the
-    # Piola-Kirchhoff stress of an orthotropic behaviour with the deformation
-    # gradient of the global frame, and assembles a residual of its own,
-    # which, with a loose criterion, stops it at another point.
-    if finite_strain and finite_strain[0] != "CAUCHY" and "@RotationMatrix" in text:
-        return "differ", "Piola-Kirchhoff stress of a rotated behaviour"
-    # Its residual, with a loose criterion, stops it at another point, in
-    # finite strain whatever the stress measure.
-    if finite_strain or (name and ctypes.c_ushort.in_dll(behaviour_library, f"{name}_BehaviourType").value == 2):
-        return "differ", "finite strain"
     # Tens of iterations of an acceleration algorithm amplify the round-off,
     # which MTest, compiled with -march=native, does not share: the same
     # algorithm stops after another number of iterations.

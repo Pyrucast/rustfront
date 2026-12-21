@@ -1,0 +1,13 @@
+// The orthotropic heat conduction, its material frame given by three Euler
+// angles: its gradient and its flux are vectors, rotated as the strains and
+// the stresses.
+@OutputFilePrecision 14;
+@Behaviour<generic> 'src/libBehaviour.so' 'OrthotropicHeatConduction';
+@MaterialProperty<constant> 'ThermalConductivity1' 240;
+@MaterialProperty<constant> 'ThermalConductivity2' 120;
+@MaterialProperty<constant> 'ThermalConductivity3' 30;
+@ExternalStateVariable 'Temperature' 293.15;
+@RotationMatrix<Euler> {0.3, 0.5, 0.7};
+@ImposedGradient 'TemperatureGradientX' {0:0, 1:100};
+@ImposedThermodynamicForce 'HeatFluxY' {0:0, 1:-1200};
+@Times {0, 1 in 4};

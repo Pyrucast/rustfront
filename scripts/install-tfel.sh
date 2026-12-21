@@ -2,7 +2,7 @@
 # Builds TFEL (mfront, mtest) from its tag on GitHub and installs it.
 #
 # usage: scripts/install-tfel.sh <version> <prefix>
-#   scripts/install-tfel.sh 5.1.0 ~/.local/tfel-5.1.0
+#   scripts/install-tfel.sh 5.2.0 ~/.local/tfel-5.2.0
 #
 # Then put <prefix>/bin in the PATH and <prefix>/lib in LD_LIBRARY_PATH. The
 # CI builds TFEL with this script, then caches the installation.

@@ -609,6 +609,9 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     MaterialProperty::load(&library, &function, &[], OutOfBoundsPolicy::None)
                 }
                 .map_err(|e| format!("line {line}: {e}"))?;
+                if let Some(warning) = &law.description().warning {
+                    eprintln!("mtest-rs: warning: {warning}");
+                }
                 let inputs = law.description().inputs.iter();
                 let inputs = inputs.map(|i| Expression::Variable(i.clone())).collect();
                 let evolution = Evolution::Law(Rc::new(law), inputs);
@@ -903,9 +906,7 @@ pub fn parse(source: &str) -> Result<Test, String> {
                     }
                     // `{ψ, θ, φ}` in radians, or between two braces as MTest
                     // still accepts. In the convention of Bunge, whose matrix
-                    // has the material axes as rows: its transpose, as the
-                    // MTest of TFEL 5.2. The one of TFEL 5.1 forgets to
-                    // transpose, and applies the inverse rotation.
+                    // has the material axes as rows: its transpose.
                     Some("Euler") => {
                         let twice = tokens
                             .list

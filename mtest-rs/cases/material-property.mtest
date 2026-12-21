@@ -4,7 +4,7 @@
 // an evolution, which a check uses.
 @OutputFilePrecision 14;
 @Behaviour<generic> 'src/libBehaviour.so' 'Elasticity';
-@MaterialProperty<generic> 'YoungModulus' 'src/libGenericMaterialLaw.so' 'YoungModulusNoParameters';
+@MaterialProperty<generic> 'YoungModulus' 'src/libGenericMaterialLaw.so' 'YoungModulus';
 @MaterialProperty<constant> 'PoissonRatio' 0.3;
 @ExternalStateVariable 'Temperature' {0:293.15, 1:600};
 @ImposedStrain 'EXX' {0:0, 1:1e-3};

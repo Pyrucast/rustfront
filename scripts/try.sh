@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Try rustfront on the test behaviours, then compare mtest-rs with MTest on
-# the cases of mtest-rs/cases. Needs mfront, mtest and tfel-config (TFEL 5.1.0
+# the cases of mtest-rs/cases. Needs mfront, mtest and tfel-config (TFEL 5.2.0
 # or later), cargo and python3 in the PATH. Everything is written in
 # target/try.
 set -euo pipefail
@@ -17,9 +17,9 @@ for tool in mfront mtest tfel-config cargo python3; do
 done
 if [ "$missing" = 1 ]; then
     cat << 'EOF'
-mfront, mtest and tfel-config come with TFEL. When TFEL is installed in ~/.local/tfel-5.1.0:
-  export PATH="$HOME/.local/tfel-5.1.0/bin:$PATH"
-  export LD_LIBRARY_PATH="$HOME/.local/tfel-5.1.0/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+mfront, mtest and tfel-config come with TFEL. When TFEL is installed in ~/.local/tfel-5.2.0:
+  export PATH="$HOME/.local/tfel-5.2.0/bin:$PATH"
+  export LD_LIBRARY_PATH="$HOME/.local/tfel-5.2.0/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 EOF
     exit 1
 fi
@@ -44,36 +44,14 @@ echo "== Building mtest-rs"
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p mtest-rs
 mtest_rs="${CARGO_TARGET_DIR:-$root/target}/release/mtest-rs"
 
-# mtest-rs does not copy MTest's mistakes: each case MTest gets wrong is
-# compared with MTest's results on the same test written otherwise.
-# - With @CompareToNumericalTangentOperator, MTest solves with the tangent
-#   operator of its last perturbed integration, not the one of the iterate,
-#   which changes its results: norton-numerical-tangent is compared with its
-#   results on norton-creep, the same test without the comparison.
-# The MTest of TFEL 5.1 and before has two more, in finite strain, both
-# fixed in TFEL 5.2:
-# - it assembles the residual with the diagonal of the stress in the rows of
-#   the shear. With imposed shear components, it gives the same results as
-#   mtest-rs in one more iteration: the iterations of the finite strain cases
-#   are not compared. It cannot solve a free shear component: svk-free-shear
-#   is compared with its results on svk-tension, the same test with the shear
-#   imposed;
-# - for an orthotropic behaviour computing a Piola-Kirchhoff stress, it
-#   converts that stress to the Cauchy one with the deformation gradient of
-#   the global frame: orthotropic-svk-pk1 is compared with its results on
-#   orthotropic-svk, the same test with the Cauchy stress.
-# And one in @RotationMatrix<Euler>, fixed in TFEL 5.2: it applies the inverse
-# rotation. orthotropic-euler and orthotropic-euler-inverse, whose rotations
-# are the inverse of each other, are each compared with its results on the
-# other.
+# mtest-rs does not copy MTest's mistakes: a case MTest gets wrong is compared
+# with its results on the same test written otherwise. With
+# @CompareToNumericalTangentOperator, MTest solves with the tangent operator
+# of its last perturbed integration, not the one of the iterate, which changes
+# its results: norton-numerical-tangent is compared with its results on
+# norton-creep, the same test without the comparison.
 tfel_version=$(tfel-config --version | awk '{print $2}')
 declare -A mtest_reference=([norton-numerical-tangent]=norton-creep)
-old_mtest=false
-if [ "$(printf '%s\n' "$tfel_version" 5.2 | sort -V | head -n 1)" != 5.2 ]; then
-    old_mtest=true
-    mtest_reference+=([svk-free-shear]=svk-tension [orthotropic-svk-pk1]=orthotropic-svk
-        [orthotropic-euler]=orthotropic-euler-inverse [orthotropic-euler-inverse]=orthotropic-euler)
-fi
 
 # MTest's other acceleration algorithms, on the case of the Cast3M one, with
 # their default parameters. Not the Anderson ones: the residuals of this
@@ -130,9 +108,6 @@ for case in "$root"/mtest-rs/cases/*.mtest accelerations/*.mtest; do
     rs_iterations=$({ grep -o ': [0-9]* iteration' "$name.mtest-rs.log" || true; } | awk '{print $2}' | xargs)
     if [ "$mtest_iterations" = "$rs_iterations" ]; then
         echo "same iterations at every step: ${rs_iterations:-none, nothing to solve}"
-    elif $old_mtest && grep -q '@ImposedDeformationGradient' "$case"; then
-        echo "iterations not compared, MTest $tfel_version assembles a finite strain residual of its own:"
-        echo "  MTest $mtest_iterations, mtest-rs $rs_iterations"
     else
         echo "iterations differ: MTest $mtest_iterations, mtest-rs $rs_iterations"
         failed+=("$name")

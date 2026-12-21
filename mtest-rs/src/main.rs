@@ -135,6 +135,9 @@ fn main() -> ExitCode {
             let behaviour =
                 unsafe { Behaviour::load(&test.library, &test.behaviour, hypothesis, &settings) }
                     .map_err(|e| e.to_string())?;
+            if let Some(warning) = &behaviour.description().warning {
+                eprintln!("mtest-rs: warning: {warning}");
+            }
             Ok((test, behaviour))
         })();
         let (test, behaviour) = match loaded {

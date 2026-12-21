@@ -465,11 +465,7 @@ pub fn run(test: &Test, behaviour: &Behaviour, quiet: bool) -> Result<Results, S
     // it: in its own row for a small strain behaviour; for a finite strain
     // one, the diagonal in the rows of the diagonal of F, and each shear in
     // the two rows of its components of F (σxy in FXY and FYX), the rows of
-    // the tangent operator likewise. The MTest of TFEL 5.1 and before puts
-    // the diagonal (σxx) in the rows of the shear, which only its tangent
-    // operator gets right; fixed in TFEL 5.2, followed here.
-    // With imposed shear components, the multipliers absorb the difference:
-    // the same results, one more iteration for that MTest.
+    // the tangent operator likewise.
     let mut stress_rows = Vec::new();
     for s in 0..m {
         if finite_strain && s >= 3 {

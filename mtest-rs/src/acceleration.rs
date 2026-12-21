@@ -3,9 +3,7 @@
 //! a combination of those of the last iterations, weighted from their
 //! residuals. Each algorithm is MTest's (`mtest/src/*AccelerationAlgorithm.cxx`,
 //! and `TFEL/Math/AccelerationAlgorithms` for the Anderson ones), operation
-//! by operation, with TFEL 5.2 for two mistakes of TFEL 5.1: the
-//! first iterate of `UAnderson`, and the Anderson weights when the last
-//! residual is negligible. The Anderson weights are computed with `f64`,
+//! by operation, as in TFEL 5.2. The Anderson weights are computed with `f64`,
 //! where TFEL uses `long double`: when the residuals are almost aligned, as
 //! in a uniaxial test, their combination differs from MTest's in its last
 //! digits, as it does anyway, MTest being compiled with fused multiply-adds,
@@ -236,7 +234,7 @@ impl Acceleration {
                         norms[i] = 0.0;
                     }
                 }
-                // As TFEL 5.2, the newest iterate alone when its
+                // As TFEL, the newest iterate alone when its
                 // residual is negligible.
                 let mut weights = vec![0.0; n];
                 if norms[0] > 0.0 {
