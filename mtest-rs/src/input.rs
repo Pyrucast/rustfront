@@ -902,7 +902,10 @@ pub fn parse(source: &str) -> Result<Test, String> {
                         Rotation::new(matrix)
                     }
                     // `{ψ, θ, φ}` in radians, or between two braces as MTest
-                    // still accepts.
+                    // still accepts. In the convention of Bunge, whose matrix
+                    // has the material axes as rows: its transpose, as the
+                    // MTest of TFEL 5.2. The one of TFEL 5.1 forgets to
+                    // transpose, and applies the inverse rotation.
                     Some("Euler") => {
                         let twice = tokens
                             .list
@@ -920,15 +923,15 @@ pub fn parse(source: &str) -> Result<Test, String> {
                         Rotation::new([
                             [
                                 cos_phi * cos_psi - sin_phi * cos_theta * sin_psi,
-                                cos_phi * sin_psi + sin_phi * cos_theta * cos_psi,
-                                sin_phi * sin_theta,
+                                -sin_phi * cos_psi - cos_phi * cos_theta * sin_psi,
+                                sin_theta * sin_psi,
                             ],
                             [
-                                -sin_phi * cos_psi - cos_phi * cos_theta * sin_psi,
+                                cos_phi * sin_psi + sin_phi * cos_theta * cos_psi,
                                 -sin_phi * sin_psi + cos_phi * cos_theta * cos_psi,
-                                cos_phi * sin_theta,
+                                -sin_theta * cos_psi,
                             ],
-                            [sin_theta * sin_psi, -sin_theta * cos_psi, cos_theta],
+                            [sin_phi * sin_theta, cos_phi * sin_theta, cos_theta],
                         ])
                     }
                     // `{h, k, l}`: the Miller indices of the third axis.

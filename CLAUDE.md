@@ -35,10 +35,11 @@ shared version, dependencies and lints), the shared configuration
   - `README.md`: the page of the crate on crates.io, for its users.
 - `mtest-rs/`: the command line tool; it follows MTest's default algorithm
   exactly (Lagrange multipliers, convergence criteria, sub-steps), but for
-  MTest's mistakes, which it does not copy: two in finite strain and two in
-  the Anderson acceleration algorithms, fixed in TFEL's master branch, and
-  the tangent operator MTest solves with when it compares it to the
-  numerical one (see `scripts/try.sh`). `finite_strain.rs` converts the
+  MTest's mistakes, which it does not copy: two in finite strain, two in
+  the Anderson acceleration algorithms and the inverse rotation of
+  `@RotationMatrix<Euler>`, all fixed in TFEL 5.2, and the tangent operator
+  MTest solves with when it compares it to the numerical one (see
+  `scripts/try.sh`). `finite_strain.rs` converts the
   stress measures and tangent operators to MTest's Cauchy stress and dσ/dF;
   `acceleration.rs` holds MTest's thirteen acceleration algorithms, written
   operation by operation as its own. A material property of the file is

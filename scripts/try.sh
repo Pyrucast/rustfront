@@ -51,7 +51,7 @@ mtest_rs="${CARGO_TARGET_DIR:-$root/target}/release/mtest-rs"
 #   which changes its results: norton-numerical-tangent is compared with its
 #   results on norton-creep, the same test without the comparison.
 # The MTest of TFEL 5.1 and before has two more, in finite strain, both
-# fixed in TFEL's master branch:
+# fixed in TFEL 5.2:
 # - it assembles the residual with the diagonal of the stress in the rows of
 #   the shear. With imposed shear components, it gives the same results as
 #   mtest-rs in one more iteration: the iterations of the finite strain cases
@@ -62,12 +62,17 @@ mtest_rs="${CARGO_TARGET_DIR:-$root/target}/release/mtest-rs"
 #   converts that stress to the Cauchy one with the deformation gradient of
 #   the global frame: orthotropic-svk-pk1 is compared with its results on
 #   orthotropic-svk, the same test with the Cauchy stress.
+# And one in @RotationMatrix<Euler>, fixed in TFEL 5.2: it applies the inverse
+# rotation. orthotropic-euler and orthotropic-euler-inverse, whose rotations
+# are the inverse of each other, are each compared with its results on the
+# other.
 tfel_version=$(tfel-config --version | awk '{print $2}')
 declare -A mtest_reference=([norton-numerical-tangent]=norton-creep)
 old_mtest=false
 if [ "$(printf '%s\n' "$tfel_version" 5.2 | sort -V | head -n 1)" != 5.2 ]; then
     old_mtest=true
-    mtest_reference+=([svk-free-shear]=svk-tension [orthotropic-svk-pk1]=orthotropic-svk)
+    mtest_reference+=([svk-free-shear]=svk-tension [orthotropic-svk-pk1]=orthotropic-svk
+        [orthotropic-euler]=orthotropic-euler-inverse [orthotropic-euler-inverse]=orthotropic-euler)
 fi
 
 # MTest's other acceleration algorithms, on the case of the Cast3M one, with

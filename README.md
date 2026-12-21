@@ -46,10 +46,11 @@ on a check of `@Test` made wrong on purpose. Everything it writes goes to
 `target/try`.
 
 The MTest of TFEL 5.1 and before has two mistakes in finite strain, fixed in
-TFEL's master branch, which mtest-rs follows (see `mtest-rs/README.md`): with
+TFEL 5.2, which mtest-rs follows (see `mtest-rs/README.md`): with
 such an MTest, the finite strain cases agree in results, not in iterations,
 and the two cases it gets wrong are compared with its results on the same
-tests written otherwise.
+tests written otherwise. So are the two cases of `@RotationMatrix<Euler>`, of
+which it applies the inverse rotation, fixed in TFEL 5.2.
 
 `scripts/tfel-suite.py <TFEL sources>` goes further: it runs TFEL's own
 MTest tests, read from a checkout of the TFEL sources (the version of the
@@ -105,7 +106,7 @@ the same iterations at every step), and 32 cases with tens of accelerated
 iterations per step. In 10 finite strain ports with a loose criterion,
 castem's mieheapellambrechtlogarithmicstrainnortoncreep-uniaxialloading-3-3D
 and 9 of the acceleration algorithms, mtest-rs misses a check of the test,
-as the MTest of TFEL's master branch does, whose residual is the same: MTest
+as the MTest of TFEL 5.2 does, whose residual is the same: MTest
 5.1 passes them with its own.
 
 MTest is compiled with `-march=native`, so its products may be fused:
@@ -118,8 +119,8 @@ reversing the order of a single sum in mtest-rs does. The Anderson
 algorithms are the most sensitive: in a uniaxial test their residuals are
 aligned, and the round-off decides their weights, which MTest computes in
 `long double` (an MTest computing them in `double` agrees no better with
-mtest-rs). mtest-rs follows the two fixes of TFEL's master branch to these
-algorithms: with the MTest of that branch, the cases of uanderson agree
+mtest-rs). mtest-rs follows the two fixes of TFEL 5.2 to these
+algorithms: with that MTest, the cases of uanderson agree
 with mtest-rs as well as those of fanderson. In ThermoElasticity,
 whose stresses are in MPa, the free stresses are zeros of round-off, 4.5e-13
 in both, not on the same components.

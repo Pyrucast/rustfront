@@ -112,7 +112,7 @@ be imposed, usually all six off-diagonal components to zero.
 | `@Times` | `{0, 1 in 10, 2}` |
 | `@Real` | a value or an expression, usable in functions |
 | `@Evolution[<evolution\|function>]` | a named evolution, usable in functions |
-| `@RotationMatrix[<Standard\|Euler\|Miller\|Direction>]` | the material frame of an orthotropic behaviour: `{{…}, {…}, {…}}` by rows, `{ψ, θ, φ}`, `{h, k, l}`, or `{x, y}` in 2D and `{{…}, {…}}` in 3D, the values possibly quoted expressions |
+| `@RotationMatrix[<Standard\|Euler\|Miller\|Direction>]` | the material frame of an orthotropic behaviour: `{{…}, {…}, {…}}` by rows, `{ψ, θ, φ}` in radians in the convention of Bunge, `{h, k, l}`, or `{x, y}` in 2D and `{{…}, {…}}` in 3D, the values possibly quoted expressions |
 | `@OutputFile`, `@OutputFilePrecision` | 6 digits by default |
 | `@OutputFrequency` | `'UserDefinedTimes'`, the default: the results at the times of `@Times`; `'EveryPeriod'`: after every step that converged, sub-steps included |
 | `@Test<function>` | `'EXX' 'f' ε`, or `{'EXX':'f', 'SXX':'g', …} ε`: after every step that converged, sub-steps included, the value of a component of the gradients or of the thermodynamic forces, of an internal state variable or one of its components (`ElasticStrainXX`), or of an external state variable, differs by ε at most from the function of `t` and of the evolutions |
@@ -148,18 +148,21 @@ declared before it.
 - Only small strain behaviours, finite strain ones, general ones, cohesive
   zone models and point-wise models of the `generic` interface.
 - Two mistakes of the MTest of TFEL 5.1 and before in finite strain, fixed in
-  TFEL's master branch, which mtest-rs follows: it puts the diagonal of the
+  TFEL 5.2, which mtest-rs follows: it puts the diagonal of the
   stress in the rows of the shear of the residual (on the same results, it
   then makes one more iteration, and it cannot solve free shear components);
   for an orthotropic behaviour computing a Piola-Kirchhoff stress, it
   converts that stress to the Cauchy one with the deformation gradient of the
   global frame instead of the material one.
-- With `@CompareToNumericalTangentOperator`, MTest (TFEL's master branch
+- A mistake of the MTest of TFEL 5.1 and before in `@RotationMatrix<Euler>`,
+  fixed in TFEL 5.2, which mtest-rs follows: it applies the inverse of the
+  rotation of the angles, those of Bunge.
+- With `@CompareToNumericalTangentOperator`, MTest (TFEL 5.2
   too) solves with the tangent operator of its last perturbed integration,
   and compares that one: its results change. mtest-rs keeps the operator of
   the iterate, the comparison only writes its message.
 - Two mistakes of the Anderson acceleration algorithms of TFEL 5.1, fixed in
-  TFEL's master branch, which mtest-rs follows: UAnderson starts its first
+  TFEL 5.2, which mtest-rs follows: UAnderson starts its first
   residual from the unknowns reached minus the correction instead of plus,
   which slows it down; when the last residual is negligible, the weights of
   both lose the last iterate.

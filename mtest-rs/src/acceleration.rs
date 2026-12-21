@@ -3,7 +3,7 @@
 //! a combination of those of the last iterations, weighted from their
 //! residuals. Each algorithm is MTest's (`mtest/src/*AccelerationAlgorithm.cxx`,
 //! and `TFEL/Math/AccelerationAlgorithms` for the Anderson ones), operation
-//! by operation, with TFEL's master branch for two mistakes of TFEL 5.1: the
+//! by operation, with TFEL 5.2 for two mistakes of TFEL 5.1: the
 //! first iterate of `UAnderson`, and the Anderson weights when the last
 //! residual is negligible. The Anderson weights are computed with `f64`,
 //! where TFEL uses `long double`: when the residuals are almost aligned, as
@@ -236,7 +236,7 @@ impl Acceleration {
                         norms[i] = 0.0;
                     }
                 }
-                // As TFEL's master branch, the newest iterate alone when its
+                // As TFEL 5.2, the newest iterate alone when its
                 // residual is negligible.
                 let mut weights = vec![0.0; n];
                 if norms[0] > 0.0 {
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn every_algorithm_iterates_as_mtest() {
         assert_eq!(iterations(None), Some(222));
-        // The iterations MTest's classes of TFEL's master branch make, on the
+        // The iterations MTest's classes of TFEL 5.2 make, on the
         // same loop, compiled without fused multiply-adds: some algorithms do
         // not converge. With them, as MTest is compiled (`-march=native`),
         // Secant needs one more.
