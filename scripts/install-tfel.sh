@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Builds TFEL (mfront, mtest) from its tag on GitHub and installs it.
 #
-# usage: scripts/install-tfel.sh <version> <prefix>
+# usage: scripts/install-tfel.sh <version> <prefix> [cmake options]
 #   scripts/install-tfel.sh 5.2.0 ~/.local/tfel-5.2.0
 #
 # Then put <prefix>/bin in the PATH and <prefix>/lib in LD_LIBRARY_PATH. The
-# CI builds TFEL with this script, then caches the installation.
+# CI builds TFEL with this script, then caches the installation: it adds
+# -Denable-portable-build=ON, as TFEL is compiled for the processor of the
+# machine by default (-march=native).
 set -euo pipefail
 
-if [ $# != 2 ]; then
-    echo "usage: $0 <version> <prefix>" >&2
+if [ $# -lt 2 ]; then
+    echo "usage: $0 <version> <prefix> [cmake options]" >&2
     exit 2
 fi
 version=$1
@@ -23,6 +25,7 @@ cmake -S "$work/tfel" -B "$work/build" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -Denable-testing=OFF -Denable-website=OFF -Denable-mfront-quantity-tests=OFF \
+    "${@:3}" \
     > "$work/configure.log" || { cat "$work/configure.log"; exit 1; }
 cmake --build "$work/build" --parallel "$(nproc)"
 cmake --install "$work/build" > /dev/null
